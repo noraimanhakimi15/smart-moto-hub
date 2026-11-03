@@ -1,0 +1,112 @@
+import { useState } from 'react';
+import { PageHeader, Table, Badge, Modal, Field, StatCard } from '../../components/ui.jsx';
+import { useApi, rm } from '../../hooks/useApi.js';
+import { api } from '../../api/client.js';
+
+// MODULE 2 — Inventory & Stock Management (Nor Aiman Hakimi)
+// CRUD on `products` + `product_compatibility`. Report: real-time inventory status & stock value.
+const EMPTY = { sku: '', name: '', description: '', category_id: 1, supplier_id: 1, cost_price: 0, selling_price: 0, stock_qty: 0, reorder_level: 0, is_active: 1, compat: [] };
+
+function stockStatus(p) {
+  if (p.stock_qty === 0) return { label: 'Out of stock', tone: 'red' };
+  if (p.stock_qty <= p.reorder_level) return { label: 'Low', tone: 'amber' };
+  return { label: 'In stock', tone: 'green' };
+}
+
+export default function ProductsPage() {
+  const [products, setProducts] = useApi('/products');
+  const [categories] = useApi('/categories');
+  const [suppliers] = useApi('/suppliers');
+  const [models] = useApi('/motorcycle-models');
+  const [compat, setCompat] = useApi('/product-compatibility');
+  const [q, setQ] = useState('');
+  const [cat, setCat] = useState('');
+  const [onlyLow, setOnlyLow] = useState(false);
+  const [editing, setEditing] = useState(null);
+
+  const catName = (id) => categories.find((c) => c.id === id)?.name ?? '-';
+  const fits = (pid) => compat.filter((c) => c.product_id === pid).map((c) => models.find((m) => m.id === c.motorcycle_model_id)).filter(Boolean);
+  const rows = products.filter((p) =>
+    (!cat || p.category_id === Number(cat)) && (!onlyLow || p.stock_qty <= p.reorder_level) && `${p.name} ${p.sku}`.toLowerCase().includes(q.toLowerCase()));
+
+  const stockValue = products.reduce((s, p) => s + p.cost_price * p.stock_qty, 0);
+  const retailValue = products.reduce((s, p) => s + p.selling_price * p.stock_qty, 0);
+
+  const open = (p) => setEditing(p ? { ...p, compat: compat.filter((c) => c.product_id === p.id).map((c) => c.motorcycle_model_id) } : { ...EMPTY });
+  const save = async () => {
+    const { compat: ids, ...product } = editing;
+    const saved = product.id ? await api.put(`/products/${product.id}`, product) : await api.post('/products', product);
+    setProducts(product.id ? products.map((p) => (p.id === saved.id ? saved : p)) : [...products, saved]);
+    setCompat([...compat.filter((c) => c.product_id !== saved.id), ...ids.map((m) => ({ product_id: saved.id, motorcycle_model_id: m }))]);
+    setEditing(null);
+  };
+  const del = async (p) => {
+    if (!confirm(`Delete ${p.name}?`)) return;
+    await api.del(`/products/${p.id}`);
+    setProducts(products.filter((x) => x.id !== p.id));
+  };
+  const toggleModel = (id) => setEditing({ ...editing, compat: editing.compat.includes(id) ? editing.compat.filter((x) => x !== id) : [...editing.compat, id] });
+  const set = (k, num) => (e) => setEditing({ ...editing, [k]: num ? Number(e.target.value) : e.target.value });
+
+  return (
+    <>
+      <PageHeader module="Module 2" title="Products" subtitle="Parts, prices, stock levels and which bikes they fit"
+        actions={<><button className="btn btn-ghost">Categories</button><button className="btn" onClick={() => open(null)}>+ Add part</button></>} />
+      <div className="grid grid-4 mb">
+        <StatCard label="Active SKUs" value={products.length} />
+        <StatCard label="Stock value (cost)" value={rm(stockValue)} tone="blue" />
+        <StatCard label="Retail value" value={rm(retailValue)} tone="accent" />
+        <StatCard label="Low / out of stock" value={products.filter((p) => p.stock_qty <= p.reorder_level).length} tone="red" />
+      </div>
+      <div className="toolbar">
+        <input placeholder="Search part or SKU…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <select value={cat} onChange={(e) => setCat(e.target.value)}>
+          <option value="">All categories</option>
+          {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </select>
+        <label className="btn btn-ghost"><input type="checkbox" style={{ width: 'auto' }} checked={onlyLow} onChange={(e) => setOnlyLow(e.target.checked)} /> Low stock only</label>
+      </div>
+      <Table
+        columns={[
+          { key: 'sku', label: 'SKU', render: (r) => <span className="mono">{r.sku}</span> },
+          { key: 'name', label: 'Part', render: (r) => <><strong>{r.name}</strong><div className="muted" style={{ fontSize: 12 }}>{catName(r.category_id)}</div></> },
+          { key: 'fits', label: 'Fits', render: (r) => <span style={{ fontSize: 12.5 }}>{fits(r.id).map((m) => m.model).join(', ') || <span className="muted">—</span>}</span> },
+          { key: 'cost_price', label: 'Cost', align: 'right', render: (r) => rm(r.cost_price) },
+          { key: 'selling_price', label: 'Price', align: 'right', render: (r) => rm(r.selling_price) },
+          { key: 'stock_qty', label: 'Qty / Re-order', align: 'right', render: (r) => <span><strong>{r.stock_qty}</strong> <span className="muted">/ {r.reorder_level}</span></span> },
+          { key: 's', label: 'Status', render: (r) => { const s = stockStatus(r); return <Badge tone={s.tone}>{s.label}</Badge>; } },
+          { key: 'a', label: '', align: 'right', render: (r) => <div className="row-actions"><button className="link-btn" onClick={() => open(r)}>Edit</button><button className="link-btn danger" onClick={() => del(r)}>Delete</button></div> },
+        ]}
+        rows={rows}
+      />
+
+      <Modal open={!!editing} title={editing?.id ? 'Edit part' : 'Add part'} onClose={() => setEditing(null)}
+        footer={<><button className="btn btn-ghost" onClick={() => setEditing(null)}>Cancel</button><button className="btn" onClick={save}>Save</button></>}>
+        {editing && (
+          <div className="form-grid">
+            <Field label="SKU"><input value={editing.sku} onChange={set('sku')} /></Field>
+            <Field label="Name"><input value={editing.name} onChange={set('name')} /></Field>
+            <Field label="Category"><select value={editing.category_id} onChange={set('category_id', true)}>{categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
+            <Field label="Supplier"><select value={editing.supplier_id} onChange={set('supplier_id', true)}>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>
+            <Field label="Cost price (RM)"><input type="number" step="0.01" value={editing.cost_price} onChange={set('cost_price', true)} /></Field>
+            <Field label="Selling price (RM)"><input type="number" step="0.01" value={editing.selling_price} onChange={set('selling_price', true)} /></Field>
+            <Field label="Stock qty"><input type="number" value={editing.stock_qty} onChange={set('stock_qty', true)} /></Field>
+            <Field label="Re-order level"><input type="number" value={editing.reorder_level} onChange={set('reorder_level', true)} /></Field>
+            <div className="full"><Field label="Description"><textarea rows={2} value={editing.description} onChange={set('description')} /></Field></div>
+            <div className="full">
+              <Field label="Compatible motorcycle models (used by the AI chatbot)">
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {models.map((m) => (
+                    <button type="button" key={m.id} onClick={() => toggleModel(m.id)} className={`pay-opt ${editing.compat.includes(m.id) ? 'active' : ''}`} style={{ padding: '6px 10px' }}>
+                      {m.brand} {m.model}
+                    </button>
+                  ))}
+                </div>
+              </Field>
+            </div>
+          </div>
+        )}
+      </Modal>
+    </>
+  );
+}

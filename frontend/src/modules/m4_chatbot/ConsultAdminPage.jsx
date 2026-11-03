@@ -1,0 +1,90 @@
+import { useState } from 'react';
+import { PageHeader, Table, Badge, StatCard, Card, Modal, Field, BarList } from '../../components/ui.jsx';
+import { useApi } from '../../hooks/useApi.js';
+
+// MODULE 4 — Admin side: FAQ CRUD, chat logs, "Chatbot Usage & FAQ report".
+// Compatibility data is owned by Module 2 (Products page) — this module only READS it.
+export default function ConsultAdminPage() {
+  const [faqs, setFaqs] = useApi('/faqs');
+  const [logs, setLogs] = useApi('/chat-logs');
+  const [models] = useApi('/motorcycle-models');
+  const [products] = useApi('/products');
+  const [tab, setTab] = useState('logs');
+  const [editing, setEditing] = useState(null);
+
+  const mName = (id) => { const m = models.find((x) => x.id === id); return m ? `${m.brand} ${m.model}` : '-'; };
+  const byModel = models.map((m) => ({ label: m.model, value: logs.filter((l) => l.motorcycle_model_id === m.id).length })).filter((x) => x.value);
+  const answered = logs.filter((l) => l.recommended_product_ids.length).length;
+
+  const saveFaq = () => {
+    setFaqs(editing.id ? faqs.map((f) => (f.id === editing.id ? editing : f)) : [...faqs, { ...editing, id: Date.now() }]);
+    setEditing(null);
+  };
+
+  return (
+    <>
+      <PageHeader module="Module 4" title="AI Technical Consultation" subtitle="Monitor the virtual mechanic, manage FAQs, flag wrong answers" />
+      <div className="grid grid-4 mb">
+        <StatCard label="Conversations" value={logs.length} tone="blue" />
+        <StatCard label="Answered with parts" value={`${logs.length ? Math.round((answered / logs.length) * 100) : 0}%`} tone="green" />
+        <StatCard label="Flagged wrong" value={logs.filter((l) => l.flagged_wrong).length} hint="review & refine prompt" tone="red" />
+        <StatCard label="Active FAQs" value={faqs.filter((f) => f.is_active).length} tone="accent" />
+      </div>
+
+      <div className="toolbar">
+        <button className={`btn ${tab === 'logs' ? '' : 'btn-ghost'}`} onClick={() => setTab('logs')}>Chat logs</button>
+        <button className={`btn ${tab === 'faqs' ? '' : 'btn-ghost'}`} onClick={() => setTab('faqs')}>FAQs</button>
+        <button className={`btn ${tab === 'report' ? '' : 'btn-ghost'}`} onClick={() => setTab('report')}>Usage report</button>
+      </div>
+
+      {tab === 'logs' && (
+        <Table
+          columns={[
+            { key: 'created_at', label: 'Time', render: (r) => <span className="mono">{r.created_at}</span> },
+            { key: 'm', label: 'Bike', render: (r) => mName(r.motorcycle_model_id) },
+            { key: 'question', label: 'Customer asked' },
+            { key: 'rec', label: 'Bot recommended', render: (r) => r.recommended_product_ids.length ? r.recommended_product_ids.map((id) => products.find((p) => p.id === id)?.name).join(', ') : <span className="muted">No match</span> },
+            { key: 'f', label: 'Review', render: (r) => r.flagged_wrong ? <Badge tone="red">Flagged</Badge> : <Badge tone="green">OK</Badge> },
+            { key: 'a', label: '', align: 'right', render: (r) => <button className="link-btn" onClick={() => setLogs(logs.map((l) => (l.id === r.id ? { ...l, flagged_wrong: l.flagged_wrong ? 0 : 1 } : l)))}>{r.flagged_wrong ? 'Unflag' : 'Flag wrong'}</button> },
+          ]}
+          rows={[...logs].reverse()}
+        />
+      )}
+
+      {tab === 'faqs' && (
+        <>
+          <div className="toolbar"><button className="btn" onClick={() => setEditing({ question: '', answer: '', is_active: 1 })}>+ Add FAQ</button></div>
+          <Table
+            columns={[
+              { key: 'question', label: 'Question', render: (r) => <strong>{r.question}</strong> },
+              { key: 'answer', label: 'Answer' },
+              { key: 'is_active', label: 'Status', render: (r) => <Badge tone={r.is_active ? 'green' : 'grey'}>{r.is_active ? 'Active' : 'Hidden'}</Badge> },
+              { key: 'a', label: '', align: 'right', render: (r) => <div className="row-actions"><button className="link-btn" onClick={() => setEditing({ ...r })}>Edit</button><button className="link-btn danger" onClick={() => setFaqs(faqs.filter((f) => f.id !== r.id))}>Delete</button></div> },
+            ]}
+            rows={faqs}
+          />
+        </>
+      )}
+
+      {tab === 'report' && (
+        <div className="grid grid-2">
+          <Card title="Questions by motorcycle model"><BarList data={byModel} tone="blue" /></Card>
+          <Card title="Most recommended parts">
+            <BarList tone="accent" data={products.map((p) => ({ label: p.sku, value: logs.filter((l) => l.recommended_product_ids.includes(p.id)).length })).filter((x) => x.value)} />
+          </Card>
+        </div>
+      )}
+
+      <Modal open={!!editing} title={editing?.id ? 'Edit FAQ' : 'Add FAQ'} onClose={() => setEditing(null)}
+        footer={<><button className="btn btn-ghost" onClick={() => setEditing(null)}>Cancel</button><button className="btn" onClick={saveFaq}>Save</button></>}>
+        {editing && (
+          <div style={{ display: 'grid', gap: 12 }}>
+            <Field label="Question"><input value={editing.question} onChange={(e) => setEditing({ ...editing, question: e.target.value })} /></Field>
+            <Field label="Answer"><textarea rows={3} value={editing.answer} onChange={(e) => setEditing({ ...editing, answer: e.target.value })} /></Field>
+            <Field label="Status"><select value={editing.is_active} onChange={(e) => setEditing({ ...editing, is_active: Number(e.target.value) })}><option value={1}>Active</option><option value={0}>Hidden</option></select></Field>
+          </div>
+        )}
+      </Modal>
+    </>
+  );
+}

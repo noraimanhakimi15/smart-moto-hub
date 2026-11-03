@@ -1,0 +1,64 @@
+import { PageHeader, Badge, Card } from '../../components/ui.jsx';
+import { useApi, rm } from '../../hooks/useApi.js';
+
+// MODULE 5 — Smart supplier batching. Groups low-stock parts by supplier into one order.
+// Owner approves each batch (proposal section E).
+export default function BatchingPage() {
+  const [batches, setBatches] = useApi('/batch-orders');
+  const [suppliers] = useApi('/suppliers');
+  const [products] = useApi('/products');
+  const [factors] = useApi('/emission-factors');
+  const tripFactor = factors.find((f) => f.id === 1)?.value ?? 0;
+
+  const sName = (id) => suppliers.find((s) => s.id === id)?.name;
+  const setStatus = (b, status) => setBatches(batches.map((x) => (x.id === b.id ? { ...x, status } : x)));
+
+  // Suggest new batches from current low stock (what Flask would compute)
+  const low = products.filter((p) => p.stock_qty <= p.reorder_level);
+  const grouped = Object.values(low.reduce((m, p) => ({ ...m, [p.supplier_id]: [...(m[p.supplier_id] ?? []), p] }), {}));
+
+  return (
+    <>
+      <PageHeader module="Module 5" title="Supplier Batching" subtitle="Combine re-orders per supplier: fewer trips, less fuel, less CO₂e" />
+      <Card title="Low-stock parts grouped by supplier" className="mb">
+        <div className="grid grid-3">
+          {grouped.map((ps) => (
+            <div key={ps[0].supplier_id} className="batch-card">
+              <strong>{sName(ps[0].supplier_id)}</strong>
+              {ps.map((p) => <div key={p.id} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}><span>{p.name}</span><Badge tone={p.stock_qty ? 'amber' : 'red'}>{p.stock_qty}/{p.reorder_level}</Badge></div>)}
+              <div className="batch-compare"><span>{ps.length} trips</span><span className="arrow">→</span><strong>1 trip</strong><Badge tone="green">−{((ps.length - 1) * tripFactor).toFixed(1)} kg CO₂e</Badge></div>
+            </div>
+          ))}
+        </div>
+      </Card>
+
+      <Card title="Batch orders">
+        <div className="grid grid-2">
+          {batches.map((b) => {
+            const ps = products.filter((p) => b.product_ids.includes(p.id));
+            const est = ps.reduce((s, p) => s + p.cost_price * Math.max(p.reorder_level * 2 - p.stock_qty, 0), 0);
+            return (
+              <div key={b.id} className="batch-card">
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <strong>BATCH-{String(b.id).padStart(3, '0')} · {sName(b.supplier_id)}</strong>
+                  <Badge tone={{ SUGGESTED: 'amber', APPROVED: 'green', REJECTED: 'red' }[b.status]}>{b.status}</Badge>
+                </div>
+                <span className="muted" style={{ fontSize: 13 }}>{ps.map((p) => p.name).join(' · ')}</span>
+                <div className="batch-compare">
+                  <span>{b.separate_trips} trips</span><span className="arrow">→</span><strong>{b.batched_trips} trip</strong>
+                  <span className="muted">· est. {rm(est)}</span>
+                </div>
+                {b.status === 'SUGGESTED' && (
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button className="btn btn-sm btn-green" onClick={() => setStatus(b, 'APPROVED')}>Approve</button>
+                    <button className="btn btn-sm btn-ghost" onClick={() => setStatus(b, 'REJECTED')}>Reject</button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </Card>
+    </>
+  );
+}
