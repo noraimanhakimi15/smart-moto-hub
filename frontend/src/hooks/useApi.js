@@ -1,0 +1,16 @@
+import { useEffect, useState } from 'react';
+import { api } from '../api/client.js';
+
+// Usage: const [products, setProducts, loading] = useApi('/products');
+export function useApi(path) {
+  const [data, setData] = useState([]);
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    let alive = true;
+    api.get(path).then((d) => alive && (setData(d), setLoading(false)));
+    return () => { alive = false; };
+  }, [path]);
+  return [data, setData, loading];
+}
+
+export const rm = (n) => `RM ${Number(n).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;

@@ -1,122 +1,83 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import { HashRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { AuthProvider } from './context/AuthContext.jsx';
+import { useAuth, ROLE } from './context/auth.js';
+import { CartProvider } from './context/CartContext.jsx';
+import { AdminLayout, StoreLayout } from './components/Layout.jsx';
 
-function App() {
-  const [count, setCount] = useState(0)
+import LoginPage from './pages/LoginPage.jsx';
+import DashboardPage from './pages/DashboardPage.jsx';
+// Module 1
+import UsersPage from './modules/m1_users/UsersPage.jsx';
+import AuditLogPage from './modules/m1_users/AuditLogPage.jsx';
+// Module 2
+import ProductsPage from './modules/m2_inventory/ProductsPage.jsx';
+import StockMovementsPage from './modules/m2_inventory/StockMovementsPage.jsx';
+import SuppliersPage from './modules/m2_inventory/SuppliersPage.jsx';
+// Module 3
+import POSPage from './modules/m3_sales/POSPage.jsx';
+import OrdersPage from './modules/m3_sales/OrdersPage.jsx';
+import EInvoicesPage from './modules/m3_sales/EInvoicesPage.jsx';
+import InvoiceViewPage from './modules/m3_sales/InvoiceViewPage.jsx';
+import SalesReportPage from './modules/m3_sales/SalesReportPage.jsx';
+import ShopPage from './modules/m3_sales/store/ShopPage.jsx';
+import CartPage from './modules/m3_sales/store/CartPage.jsx';
+import MyOrdersPage from './modules/m3_sales/store/MyOrdersPage.jsx';
+// Module 4
+import ChatbotPage from './modules/m4_chatbot/ChatbotPage.jsx';
+import ConsultAdminPage from './modules/m4_chatbot/ConsultAdminPage.jsx';
+// Module 5
+import GreenDashboardPage from './modules/m5_analytics/GreenDashboardPage.jsx';
+import BatchingPage from './modules/m5_analytics/BatchingPage.jsx';
+import TradeInsPage from './modules/m5_analytics/TradeInsPage.jsx';
 
-  return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.jsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
-
-      <div className="ticks"></div>
-
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+// Route guard: only lets the listed roles through
+function RequireRole({ roles, children }) {
+  const { user } = useAuth();
+  if (!user) return <Navigate to="/login" replace />;
+  if (!roles.includes(user.role_id)) return <Navigate to={user.role_id === ROLE.CUSTOMER ? '/shop' : '/admin'} replace />;
+  return children;
 }
 
-export default App
+const STAFF = [ROLE.ADMIN, ROLE.STAFF];
+const ADMIN = [ROLE.ADMIN];
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <CartProvider>
+        <HashRouter>
+          <Routes>
+            <Route path="/login" element={<LoginPage />} />
+
+            <Route path="/admin" element={<RequireRole roles={STAFF}><AdminLayout /></RequireRole>}>
+              <Route index element={<DashboardPage />} />
+              <Route path="users" element={<RequireRole roles={ADMIN}><UsersPage /></RequireRole>} />
+              <Route path="audit-log" element={<RequireRole roles={ADMIN}><AuditLogPage /></RequireRole>} />
+              <Route path="products" element={<ProductsPage />} />
+              <Route path="stock-movements" element={<StockMovementsPage />} />
+              <Route path="suppliers" element={<RequireRole roles={ADMIN}><SuppliersPage /></RequireRole>} />
+              <Route path="pos" element={<POSPage />} />
+              <Route path="orders" element={<OrdersPage />} />
+              <Route path="e-invoices" element={<EInvoicesPage />} />
+              <Route path="e-invoices/:id" element={<InvoiceViewPage />} />
+              <Route path="sales-report" element={<RequireRole roles={ADMIN}><SalesReportPage /></RequireRole>} />
+              <Route path="consultation" element={<RequireRole roles={ADMIN}><ConsultAdminPage /></RequireRole>} />
+              <Route path="green" element={<RequireRole roles={ADMIN}><GreenDashboardPage /></RequireRole>} />
+              <Route path="batching" element={<RequireRole roles={ADMIN}><BatchingPage /></RequireRole>} />
+              <Route path="trade-ins" element={<TradeInsPage />} />
+            </Route>
+
+            <Route path="/shop" element={<StoreLayout />}>
+              <Route index element={<ShopPage />} />
+              <Route path="ask" element={<ChatbotPage />} />
+              <Route path="cart" element={<CartPage />} />
+              <Route path="orders" element={<RequireRole roles={[ROLE.CUSTOMER]}><MyOrdersPage /></RequireRole>} />
+            </Route>
+
+            <Route path="*" element={<Navigate to="/login" replace />} />
+          </Routes>
+        </HashRouter>
+      </CartProvider>
+    </AuthProvider>
+  );
+}
