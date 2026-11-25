@@ -12,20 +12,15 @@ CREATE DATABASE IF NOT EXISTS smart_moto_hub
   CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE smart_moto_hub;
 
--- Drop in reverse dependency order so the script can be re-run in dev
-SET FOREIGN_KEY_CHECKS = 0;
-DROP TABLE IF EXISTS order_items, orders, stock_movements,
-  product_compatibility, motorcycle_models, products,
-  suppliers, categories, users, roles;
-SET FOREIGN_KEY_CHECKS = 1;
+-- (No DROP statements: this DB is SHARED. Never drop tables here.)
 
 -- ---------- Module 1: users & roles ----------
-CREATE TABLE roles (
+CREATE TABLE IF NOT EXISTS roles (
   id    TINYINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
   name  VARCHAR(20) NOT NULL UNIQUE          -- admin | staff | customer
 ) ENGINE=InnoDB;
 
-CREATE TABLE users (
+CREATE TABLE IF NOT EXISTS users (
   id             INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
   role_id        TINYINT UNSIGNED NOT NULL,
   full_name      VARCHAR(100) NOT NULL,
@@ -40,13 +35,13 @@ CREATE TABLE users (
 ) ENGINE=InnoDB;
 
 -- ---------- Module 2: inventory ----------
-CREATE TABLE categories (
+CREATE TABLE IF NOT EXISTS categories (
   id           INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
   name         VARCHAR(80) NOT NULL UNIQUE,
   description  VARCHAR(255)
 ) ENGINE=InnoDB;
 
-CREATE TABLE suppliers (
+CREATE TABLE IF NOT EXISTS suppliers (
   id               INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
   name             VARCHAR(120) NOT NULL,
   contact_person   VARCHAR(100),
@@ -57,7 +52,7 @@ CREATE TABLE suppliers (
   is_active        BOOLEAN NOT NULL DEFAULT TRUE
 ) ENGINE=InnoDB;
 
-CREATE TABLE products (
+CREATE TABLE IF NOT EXISTS products (
   id             INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
   sku            VARCHAR(40) NOT NULL UNIQUE,
   name           VARCHAR(150) NOT NULL,
@@ -76,10 +71,11 @@ CREATE TABLE products (
   CONSTRAINT fk_products_category FOREIGN KEY (category_id) REFERENCES categories(id),
   CONSTRAINT fk_products_supplier FOREIGN KEY (supplier_id) REFERENCES suppliers(id)
     ON DELETE SET NULL,
+  KEY idx_products_category (category_id),
   CONSTRAINT chk_products_price CHECK (selling_price >= 0 AND cost_price >= 0)
 ) ENGINE=InnoDB;
 
-CREATE TABLE stock_movements (
+CREATE TABLE IF NOT EXISTS stock_movements (
   id             INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
   product_id     INT UNSIGNED NOT NULL,
   user_id        INT UNSIGNED,                           -- who did it
@@ -88,13 +84,14 @@ CREATE TABLE stock_movements (
   reference      VARCHAR(60),                            -- e.g. order id or supplier invoice no.
   note           VARCHAR(255),
   created_at     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_sm_product_date (product_id, created_at),
   CONSTRAINT fk_sm_product FOREIGN KEY (product_id) REFERENCES products(id),
   CONSTRAINT fk_sm_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL,
   CONSTRAINT chk_sm_qty CHECK (quantity > 0)
 ) ENGINE=InnoDB;
 
 -- ---------- Compatibility (used by Module 4 chatbot) ----------
-CREATE TABLE motorcycle_models (
+CREATE TABLE IF NOT EXISTS motorcycle_models (
   id         INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
   brand      VARCHAR(40) NOT NULL,
   model      VARCHAR(60) NOT NULL,
@@ -104,7 +101,7 @@ CREATE TABLE motorcycle_models (
   UNIQUE KEY uq_brand_model (brand, model)
 ) ENGINE=InnoDB;
 
-CREATE TABLE product_compatibility (
+CREATE TABLE IF NOT EXISTS product_compatibility (
   product_id           INT UNSIGNED NOT NULL,
   motorcycle_model_id  INT UNSIGNED NOT NULL,
   PRIMARY KEY (product_id, motorcycle_model_id),
@@ -114,7 +111,7 @@ CREATE TABLE product_compatibility (
 ) ENGINE=InnoDB;
 
 -- ---------- Module 3: sales (minimal core; Irfan extends) ----------
-CREATE TABLE orders (
+CREATE TABLE IF NOT EXISTS orders (
   id              INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
   customer_id     INT UNSIGNED,                          -- NULL = walk-in customer
   staff_id        INT UNSIGNED,                          -- NULL = online order
@@ -123,11 +120,12 @@ CREATE TABLE orders (
   payment_method  VARCHAR(30),                           -- CASH | DUITNOW | FPX ...
   total_amount    DECIMAL(10,2) NOT NULL DEFAULT 0.00,
   created_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_orders_created (created_at),
   CONSTRAINT fk_orders_customer FOREIGN KEY (customer_id) REFERENCES users(id) ON DELETE SET NULL,
   CONSTRAINT fk_orders_staff FOREIGN KEY (staff_id) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB;
 
-CREATE TABLE order_items (
+CREATE TABLE IF NOT EXISTS order_items (
   id           INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
   order_id     INT UNSIGNED NOT NULL,
   product_id   INT UNSIGNED NOT NULL,
@@ -138,7 +136,3 @@ CREATE TABLE order_items (
   CONSTRAINT fk_oi_product FOREIGN KEY (product_id) REFERENCES products(id),
   CONSTRAINT chk_oi_qty CHECK (quantity > 0)
 ) ENGINE=InnoDB;
-
-CREATE INDEX idx_products_category ON products(category_id);
-CREATE INDEX idx_orders_created ON orders(created_at);
-CREATE INDEX idx_sm_product_date ON stock_movements(product_id, created_at);

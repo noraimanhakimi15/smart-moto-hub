@@ -1,27 +1,27 @@
 -- ============================================================
 -- Smart Moto-Hub - DUMMY seed data (dev only)
 -- Replace products/prices/suppliers with real X-One Motorsport data
--- once the shop gives you their list. Run AFTER schema.sql.
+-- once the shop gives you their list. Run AFTER schema.sql. Safe to re-run (INSERT IGNORE).
 -- Users are NOT seeded here: create the first admin via the
 -- Module 1 register/seed script (passwords must be hashed).
 -- ============================================================
 USE smart_moto_hub;
 
-INSERT INTO roles (id, name) VALUES (1,'admin'), (2,'staff'), (3,'customer');
+INSERT IGNORE INTO roles (id, name) VALUES (1,'admin'), (2,'staff'), (3,'customer');
 
-INSERT INTO categories (id, name, description) VALUES
+INSERT IGNORE INTO categories (id, name, description) VALUES
  (1, 'Drivetrain',  'Chains and sprockets'),
  (2, 'Brakes',      'Brake pads and discs'),
  (3, 'Engine & Oil','Engine oil, spark plugs, filters'),
  (4, 'Electrical',  'Batteries, bulbs'),
  (5, 'Tyres',       'Tyres and tubes');
 
-INSERT INTO suppliers (id, name, contact_person, phone, email, lead_time_days) VALUES
+INSERT IGNORE INTO suppliers (id, name, contact_person, phone, email, lead_time_days) VALUES
  (1, 'Southern Moto Parts Sdn Bhd', 'Mr Tan',  '06-1234567', 'sales@southernmoto.example', 3),
  (2, 'Melaka Lubricant Trading',    'Ms Siti', '06-7654321', 'order@melakalube.example',   2),
  (3, 'Johor Performance Supply',    'Mr Raj',  '07-1112223', 'hello@johorperf.example',    5);
 
-INSERT INTO motorcycle_models (id, brand, model, engine_cc, year_from, year_to) VALUES
+INSERT IGNORE INTO motorcycle_models (id, brand, model, engine_cc, year_from, year_to) VALUES
  (1, 'Yamaha', 'LC135',       135, 2011, NULL),
  (2, 'Yamaha', 'Y15ZR',       150, 2013, NULL),
  (3, 'Honda',  'RS150R',      150, 2012, NULL),
@@ -30,7 +30,7 @@ INSERT INTO motorcycle_models (id, brand, model, engine_cc, year_from, year_to) 
  (6, 'Suzuki', 'Raider R150', 150, 2015, NULL);
 
 -- NOTE: all prices below are made-up examples
-INSERT INTO products
+INSERT IGNORE INTO products
  (id, sku, name, description, category_id, supplier_id, cost_price, selling_price, stock_qty, reorder_level)
 VALUES
  (1,  'SPR-428-LC135', 'Sprocket Set 428 (LC135)',           'Front and rear sprocket set',        1, 1,  42.00,  65.00, 15, 5),
@@ -49,7 +49,7 @@ VALUES
  (14, 'TYR-80-90-17',  'Tyre 80/90-17 Tubeless',             'Rear tyre for underbone bikes',      5, 3,  75.00, 115.00,  6, 4),
  (15, 'TYR-70-90-17',  'Tyre 70/90-17 Tubeless',             'Front tyre for underbone bikes',     5, 3,  68.00, 105.00,  6, 4);
 
-INSERT INTO product_compatibility (product_id, motorcycle_model_id) VALUES
+INSERT IGNORE INTO product_compatibility (product_id, motorcycle_model_id) VALUES
  (1,1),
  (2,2),
  (3,1),(3,2),(3,3),(3,6),
