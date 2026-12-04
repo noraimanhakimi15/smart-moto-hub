@@ -3,6 +3,7 @@
 import * as mock from '../data/mock.js';
 
 const USE_MOCK = (import.meta.env.VITE_USE_MOCK ?? 'true') === 'true';
+const USE_CHATBOT_MOCK = (import.meta.env.VITE_CHATBOT_USE_MOCK ?? String(USE_MOCK)) === 'true';
 const BASE = import.meta.env.VITE_API_BASE ?? '/api';
 
 async function request(method, path, body) {
@@ -45,8 +46,15 @@ export const api = {
 };
 
 // Module 4: chatbot. In real mode Flask calls Gemini and restricts answers to DB results.
-export async function askChatbot({ motorcycle_model_id, budget, message }) {
-  if (!USE_MOCK) return request('POST', '/chatbot/ask', { motorcycle_model_id, budget, message });
+export async function askChatbot({ motorcycle_model_id, budget, message, history = [] }) {
+  if (!USE_CHATBOT_MOCK) {
+    return request('POST', '/chatbot/ask', {
+      motorcycle_model_id,
+      budget,
+      message,
+      history,
+    });
+  }
   const ids = mock.product_compatibility.filter((c) => c.motorcycle_model_id === Number(motorcycle_model_id)).map((c) => c.product_id);
   const matches = mock.products.filter((p) => ids.includes(p.id) && p.stock_qty > 0 && (!budget || p.selling_price <= Number(budget)));
   const model = mock.motorcycle_models.find((m) => m.id === Number(motorcycle_model_id));

@@ -9,7 +9,6 @@ import { useCart } from '../../context/cart.js';
 // -> Gemini writes the reply. Bot can never recommend a part that isn't in the DB.
 export default function ChatbotPage() {
   const [models] = useApi('/motorcycle-models');
-  const [faqs] = useApi('/faqs');
   const { add } = useCart();
   const [model, setModel] = useState('');
   const [budget, setBudget] = useState('');
@@ -20,16 +19,31 @@ export default function ChatbotPage() {
   useEffect(() => { end.current?.scrollIntoView({ behavior: 'smooth' }); }, [msgs]);
 
   const send = async (text) => {
-    if (!text.trim()) return;
+    if (busy || !text.trim()) return;
     setMsgs((m) => [...m, { from: 'me', text }]);
     setInput('');
-    const faq = faqs.find((f) => text.toLowerCase().includes(f.question.toLowerCase().split(' ').slice(-2).join(' ').replace('?', '')));
-    if (faq) return setMsgs((m) => [...m, { from: 'bot', text: faq.answer }]);
-    if (!model) return setMsgs((m) => [...m, { from: 'bot', text: 'Which motorcycle do you ride? Select it on the left so I only suggest parts that fit.' }]);
     setBusy(true);
-    const res = await askChatbot({ motorcycle_model_id: model, budget, message: text });
-    setMsgs((m) => [...m, { from: 'bot', text: res.reply, products: res.products }]);
-    setBusy(false);
+    try {
+      const history = msgs.slice(1).map((m) => ({
+        role: m.from === 'bot' ? 'assistant' : 'user',
+        text: m.text,
+      }));
+      const res = await askChatbot({
+        motorcycle_model_id: model || null,
+        budget: budget === '' ? null : Number(budget),
+        message: text,
+        history,
+      });
+      setMsgs((m) => [...m, { from: 'bot', text: res.reply, products: res.products }]);
+    } catch (error) {
+      console.error('Ask the mechanic failed:', error);
+      setMsgs((m) => [...m, {
+        from: 'bot',
+        text: 'I could not reach the mechanic service just now. Please try again in a moment.',
+      }]);
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -47,7 +61,7 @@ export default function ChatbotPage() {
             <span className="muted" style={{ fontSize: 12 }}>Try asking</span>
             <div style={{ display: 'grid', gap: 6, marginTop: 6 }}>
               {['Sprocket set yang sesuai?', 'Need new brake pads', 'Recommend engine oil', 'Opening hours?'].map((s) => (
-                <button key={s} className="pay-opt" style={{ textAlign: 'left' }} onClick={() => send(s)}>{s}</button>
+                <button key={s} className="pay-opt" style={{ textAlign: 'left' }} disabled={busy} onClick={() => send(s)}>{s}</button>
               ))}
             </div>
           </div>
