@@ -6,8 +6,7 @@ import { useCart } from '../../../context/cart.js';
 import { useAuth } from '../../../context/auth.js';
 import { api } from '../../../api/client.js';
 
-// MODULE 3 — Cart + checkout. Real version: Flask creates the order (PENDING),
-// calls the payment gateway sandbox (ToyyibPay/Stripe FPX), and the callback sets it to PAID.
+// MODULE 3 — Cart + checkout. Flask creates a pending order and simulates payment.
 const BANKS = ['Maybank2u', 'CIMB Clicks', 'Bank Islam', 'RHB Now', 'Public Bank', 'BSN'];
 
 export default function CartPage() {
@@ -18,23 +17,50 @@ export default function CartPage() {
   const [bank, setBank] = useState('');
   const [delivery, setDelivery] = useState('PICKUP');
   const [orderId, setOrderId] = useState(null);
+  const [pendingOrderId, setPendingOrderId] = useState(null);
+  const [busy, setBusy] = useState(false);
   const shipping = delivery === 'COURIER' ? 10 : 0;
 
   const pay = async () => {
-    const o = await api.post('/orders', {
-      customer_id: user.id, staff_id: null, order_type: 'ONLINE', status: 'PAID', payment_method: 'FPX', total_amount: total + shipping,
-      items: items.map((i) => ({ product_id: i.product.id, quantity: i.quantity, unit_price: i.product.selling_price, unit_cost: i.product.cost_price })),
-    });
-    setOrderId(o.id);
-    clear();
-    setStep('done');
+    setBusy(true);
+    try {
+      let checkoutOrderId = pendingOrderId;
+      if (!checkoutOrderId) {
+        const order = await api.post('/orders', {
+          order_type: 'ONLINE', delivery_method: delivery, payment_method: 'FPX',
+          items: items.map((i) => ({ product_id: i.product.id, quantity: i.quantity })),
+        });
+        checkoutOrderId = order.id;
+        setPendingOrderId(checkoutOrderId);
+      }
+      await api.post(`/orders/${checkoutOrderId}/simulate-payment`, { bank });
+      setOrderId(checkoutOrderId);
+      setPendingOrderId(null);
+      clear();
+      setStep('done');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const backToCart = async () => {
+    setBusy(true);
+    try {
+      if (pendingOrderId) {
+        await api.post(`/orders/${pendingOrderId}/cancel`, {});
+        setPendingOrderId(null);
+      }
+      setStep('cart');
+    } finally {
+      setBusy(false);
+    }
   };
 
   if (step === 'done') return (
     <Card className="center" title="">
       <div style={{ fontSize: 44 }}>✅</div>
-      <h1>Payment successful</h1>
-      <p className="muted">FPX via {bank} (sandbox). Your e-invoice has been emailed — no paper receipt needed.</p>
+      <h1>Demo payment complete</h1>
+      <p className="muted">Simulated FPX sandbox payment via {bank}. A demo e-invoice was generated; no live bank charge or LHDN submission occurred.</p>
       <p className="mono">Order ref: ORD-{orderId}</p>
       <div style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
         <Link to="/shop/orders" className="btn">View my orders</Link>
@@ -47,7 +73,7 @@ export default function CartPage() {
 
   return (
     <div className="grid grid-2-1" style={{ alignItems: 'start' }}>
-      <Card title={step === 'cart' ? 'Your cart' : 'Pay with FPX (online banking)'}>
+      <Card title={step === 'cart' ? 'Your cart' : 'Simulated FPX checkout'}>
         {step === 'cart' && items.map((i) => (
           <div key={i.product.id} className="cart-line">
             <div><strong>{i.product.name}</strong><div className="muted">{rm(i.product.selling_price)} each</div></div>
@@ -61,7 +87,7 @@ export default function CartPage() {
         ))}
         {step === 'pay' && (
           <>
-            <p className="muted" style={{ marginTop: 0 }}>Choose your bank. You'll be redirected to the gateway (sandbox in this project).</p>
+            <p className="muted" style={{ marginTop: 0 }}>Choose a bank to simulate a successful FPX sandbox payment.</p>
             <div className="pay-methods">
               {BANKS.map((b) => <button key={b} className={`pay-opt ${bank === b ? 'active' : ''}`} onClick={() => setBank(b)}>{b}</button>)}
             </div>
@@ -84,8 +110,8 @@ export default function CartPage() {
         {!user && <p className="badge badge-amber">Log in to check out</p>}
         {step === 'cart'
           ? <button className="btn btn-block" disabled={!user} onClick={() => setStep('pay')}>Checkout</button>
-          : <><button className="btn btn-block" disabled={!bank} onClick={pay}>Pay {rm(total + shipping)}</button>
-              <button className="btn btn-ghost btn-block" style={{ marginTop: 8 }} onClick={() => setStep('cart')}>Back</button></>}
+          : <><button className="btn btn-block" disabled={!bank || busy} onClick={pay}>{busy ? 'Processing…' : `Simulate FPX payment ${rm(total + shipping)}`}</button>
+              <button className="btn btn-ghost btn-block" style={{ marginTop: 8 }} disabled={busy} onClick={backToCart}>Back to cart</button></>}
         {!user && <button className="btn btn-ghost btn-block" style={{ marginTop: 8 }} onClick={() => nav('/login')}>Log in</button>}
       </Card>
     </div>

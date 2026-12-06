@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { PageHeader, Table, Badge, StatCard, Card, Modal, Field, BarList } from '../../components/ui.jsx';
 import { useApi } from '../../hooks/useApi.js';
+import { api } from '../../api/client.js';
 
 // MODULE 4 — Admin side: FAQ CRUD, chat logs, "Chatbot Usage & FAQ report".
 // Compatibility data is owned by Module 2 (Products page) — this module only READS it.
@@ -16,14 +17,26 @@ export default function ConsultAdminPage() {
   const byModel = models.map((m) => ({ label: m.model, value: logs.filter((l) => l.motorcycle_model_id === m.id).length })).filter((x) => x.value);
   const answered = logs.filter((l) => l.recommended_product_ids.length).length;
 
-  const saveFaq = () => {
-    setFaqs(editing.id ? faqs.map((f) => (f.id === editing.id ? editing : f)) : [...faqs, { ...editing, id: Date.now() }]);
+  const saveFaq = async () => {
+    const saved = editing.id
+      ? await api.put(`/faqs/${editing.id}`, editing)
+      : await api.post('/faqs', editing);
+    setFaqs(editing.id ? faqs.map((faq) => (faq.id === saved.id ? saved : faq)) : [...faqs, saved]);
     setEditing(null);
+  };
+  const deleteFaq = async (faq) => {
+    if (!confirm(`Delete this FAQ: ${faq.question}?`)) return;
+    await api.del(`/faqs/${faq.id}`);
+    setFaqs(faqs.filter((row) => row.id !== faq.id));
+  };
+  const toggleFlag = async (log) => {
+    const saved = await api.put(`/chat-logs/${log.id}`, { flagged_wrong: !log.flagged_wrong });
+    setLogs(logs.map((row) => (row.id === saved.id ? saved : row)));
   };
 
   return (
     <>
-      <PageHeader module="Module 4" title="AI Technical Consultation" subtitle="Monitor the virtual mechanic, manage FAQs, flag wrong answers" />
+      <PageHeader module="Module 4" title="Parts Consultation" subtitle="Manage FAQs and review database-based recommendations" />
       <div className="grid grid-4 mb">
         <StatCard label="Conversations" value={logs.length} tone="blue" />
         <StatCard label="Answered with parts" value={`${logs.length ? Math.round((answered / logs.length) * 100) : 0}%`} tone="green" />
@@ -45,7 +58,7 @@ export default function ConsultAdminPage() {
             { key: 'question', label: 'Customer asked' },
             { key: 'rec', label: 'Bot recommended', render: (r) => r.recommended_product_ids.length ? r.recommended_product_ids.map((id) => products.find((p) => p.id === id)?.name).join(', ') : <span className="muted">No match</span> },
             { key: 'f', label: 'Review', render: (r) => r.flagged_wrong ? <Badge tone="red">Flagged</Badge> : <Badge tone="green">OK</Badge> },
-            { key: 'a', label: '', align: 'right', render: (r) => <button className="link-btn" onClick={() => setLogs(logs.map((l) => (l.id === r.id ? { ...l, flagged_wrong: l.flagged_wrong ? 0 : 1 } : l)))}>{r.flagged_wrong ? 'Unflag' : 'Flag wrong'}</button> },
+            { key: 'a', label: '', align: 'right', render: (r) => <button className="link-btn" onClick={() => toggleFlag(r)}>{r.flagged_wrong ? 'Unflag' : 'Flag wrong'}</button> },
           ]}
           rows={[...logs].reverse()}
         />
@@ -59,7 +72,7 @@ export default function ConsultAdminPage() {
               { key: 'question', label: 'Question', render: (r) => <strong>{r.question}</strong> },
               { key: 'answer', label: 'Answer' },
               { key: 'is_active', label: 'Status', render: (r) => <Badge tone={r.is_active ? 'green' : 'grey'}>{r.is_active ? 'Active' : 'Hidden'}</Badge> },
-              { key: 'a', label: '', align: 'right', render: (r) => <div className="row-actions"><button className="link-btn" onClick={() => setEditing({ ...r })}>Edit</button><button className="link-btn danger" onClick={() => setFaqs(faqs.filter((f) => f.id !== r.id))}>Delete</button></div> },
+              { key: 'a', label: '', align: 'right', render: (r) => <div className="row-actions"><button className="link-btn" onClick={() => setEditing({ ...r })}>Edit</button><button className="link-btn danger" onClick={() => deleteFaq(r)}>Delete</button></div> },
             ]}
             rows={faqs}
           />

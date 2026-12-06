@@ -1,4 +1,5 @@
 import { HashRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
 import { AuthProvider } from './context/AuthContext.jsx';
 import { useAuth, ROLE } from './context/auth.js';
 import { CartProvider } from './context/CartContext.jsx';
@@ -38,33 +39,51 @@ function RequireRole({ roles, children }) {
   return children;
 }
 
-const STAFF = [ROLE.ADMIN, ROLE.STAFF];
-const ADMIN = [ROLE.ADMIN];
+const STAFF = [ROLE.MANAGER, ROLE.STAFF];
+const MANAGER = [ROLE.MANAGER];
+const BOSS_REPORTS = [ROLE.MANAGER, ROLE.BOSS];
+const BUSINESS_VIEW = [ROLE.MANAGER, ROLE.STAFF, ROLE.BOSS];
+
+function ApiErrorBanner() {
+  const [message, setMessage] = useState('');
+  useEffect(() => {
+    const onError = (event) => setMessage(event.detail || 'The request failed.');
+    window.addEventListener('smh-api-error', onError);
+    return () => window.removeEventListener('smh-api-error', onError);
+  }, []);
+  if (!message) return null;
+  return (
+    <div role="alert" style={{ position: 'fixed', zIndex: 9999, right: 16, top: 16, maxWidth: 440, padding: '12px 16px', borderRadius: 10, color: '#fff', background: '#8b1e1e', boxShadow: '0 8px 24px #0003' }}>
+      {message} <button type="button" onClick={() => setMessage('')} style={{ marginLeft: 12, color: 'inherit', background: 'transparent', border: 0, cursor: 'pointer' }}>Dismiss</button>
+    </div>
+  );
+}
 
 export default function App() {
   return (
     <AuthProvider>
       <CartProvider>
+        <ApiErrorBanner />
         <HashRouter>
           <Routes>
             <Route path="/login" element={<LoginPage />} />
 
-            <Route path="/admin" element={<RequireRole roles={STAFF}><AdminLayout /></RequireRole>}>
+            <Route path="/admin" element={<RequireRole roles={BUSINESS_VIEW}><AdminLayout /></RequireRole>}>
               <Route index element={<DashboardPage />} />
-              <Route path="users" element={<RequireRole roles={ADMIN}><UsersPage /></RequireRole>} />
-              <Route path="audit-log" element={<RequireRole roles={ADMIN}><AuditLogPage /></RequireRole>} />
-              <Route path="products" element={<ProductsPage />} />
-              <Route path="stock-movements" element={<StockMovementsPage />} />
-              <Route path="suppliers" element={<RequireRole roles={ADMIN}><SuppliersPage /></RequireRole>} />
-              <Route path="pos" element={<POSPage />} />
-              <Route path="orders" element={<OrdersPage />} />
-              <Route path="e-invoices" element={<EInvoicesPage />} />
-              <Route path="e-invoices/:id" element={<InvoiceViewPage />} />
-              <Route path="sales-report" element={<RequireRole roles={ADMIN}><SalesReportPage /></RequireRole>} />
-              <Route path="consultation" element={<RequireRole roles={ADMIN}><ConsultAdminPage /></RequireRole>} />
-              <Route path="green" element={<RequireRole roles={ADMIN}><GreenDashboardPage /></RequireRole>} />
-              <Route path="batching" element={<RequireRole roles={ADMIN}><BatchingPage /></RequireRole>} />
-              <Route path="trade-ins" element={<TradeInsPage />} />
+              <Route path="users" element={<RequireRole roles={MANAGER}><UsersPage /></RequireRole>} />
+              <Route path="audit-log" element={<RequireRole roles={BOSS_REPORTS}><AuditLogPage /></RequireRole>} />
+              <Route path="products" element={<RequireRole roles={STAFF}><ProductsPage /></RequireRole>} />
+              <Route path="stock-movements" element={<RequireRole roles={STAFF}><StockMovementsPage /></RequireRole>} />
+              <Route path="suppliers" element={<RequireRole roles={MANAGER}><SuppliersPage /></RequireRole>} />
+              <Route path="pos" element={<RequireRole roles={STAFF}><POSPage /></RequireRole>} />
+              <Route path="orders" element={<RequireRole roles={STAFF}><OrdersPage /></RequireRole>} />
+              <Route path="e-invoices" element={<RequireRole roles={STAFF}><EInvoicesPage /></RequireRole>} />
+              <Route path="e-invoices/:id" element={<RequireRole roles={STAFF}><InvoiceViewPage /></RequireRole>} />
+              <Route path="sales-report" element={<RequireRole roles={BOSS_REPORTS}><SalesReportPage /></RequireRole>} />
+              <Route path="consultation" element={<RequireRole roles={MANAGER}><ConsultAdminPage /></RequireRole>} />
+              <Route path="green" element={<RequireRole roles={BOSS_REPORTS}><GreenDashboardPage /></RequireRole>} />
+              <Route path="batching" element={<RequireRole roles={MANAGER}><BatchingPage /></RequireRole>} />
+              <Route path="trade-ins" element={<RequireRole roles={STAFF}><TradeInsPage /></RequireRole>} />
             </Route>
 
             <Route path="/shop" element={<StoreLayout />}>
@@ -72,6 +91,7 @@ export default function App() {
               <Route path="ask" element={<ChatbotPage />} />
               <Route path="cart" element={<CartPage />} />
               <Route path="orders" element={<RequireRole roles={[ROLE.CUSTOMER]}><MyOrdersPage /></RequireRole>} />
+              <Route path="invoices/:id" element={<RequireRole roles={[ROLE.CUSTOMER]}><InvoiceViewPage /></RequireRole>} />
             </Route>
 
             <Route path="*" element={<Navigate to="/login" replace />} />

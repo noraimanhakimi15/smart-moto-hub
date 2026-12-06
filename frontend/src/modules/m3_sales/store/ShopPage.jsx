@@ -27,14 +27,14 @@ export default function ShopPage() {
       <div className="hero-banner">
         <div>
           <h2>Find parts that fit your bike</h2>
-          <p>Pick your model — we only show compatible parts. Pay with FPX online banking.</p>
+          <p>Pick your model to filter compatible parts. Checkout is a payment simulation; no bank is charged.</p>
         </div>
         <div className="fit-finder">
           <select value={model} onChange={(e) => setModel(e.target.value)}>
             <option value="">Select your motorcycle…</option>
             {models.map((x) => <option key={x.id} value={x.id}>{x.brand} {x.model} ({x.year_from}–{x.year_to ?? 'present'})</option>)}
           </select>
-          <Link to="/shop/ask" className="btn" style={{ whiteSpace: 'nowrap' }}>Ask AI</Link>
+          <Link to="/shop/ask" className="btn" style={{ whiteSpace: 'nowrap' }}>Parts assistant</Link>
         </div>
       </div>
 
@@ -62,7 +62,7 @@ export default function ShopPage() {
             </button>
           </div>
         ))}
-        {shown.length === 0 && <p className="muted">No parts match. Try the AI mechanic.</p>}
+        {shown.length === 0 && <p className="muted">No parts match. Try the parts assistant or broaden your search.</p>}
       </div>
     </>
   );

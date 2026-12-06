@@ -5,7 +5,7 @@ import { api } from '../../api/client.js';
 
 // MODULE 1 — User & Staff Management (Nor Aiman Hakimi)
 // CRUD on `users`, role from `roles`. Report: staff/customer counts + Audit Log page.
-const EMPTY = { full_name: '', email: '', phone: '', role_id: 2, is_active: 1 };
+const EMPTY = { full_name: '', email: '', phone: '', role_id: 2, is_active: 1, password: '' };
 
 export default function UsersPage() {
   const [users, setUsers] = useApi('/users');
@@ -15,7 +15,8 @@ export default function UsersPage() {
   const [editing, setEditing] = useState(null); // null | {} (new) | user
   const [confirmDel, setConfirmDel] = useState(null);
 
-  const roleName = (id) => roles.find((r) => r.id === id)?.name ?? '-';
+  const labelRole = (name) => name === 'admin' ? 'manager' : name;
+  const roleName = (id) => id === 1 ? 'manager' : roles.find((r) => r.id === id)?.name ?? '-';
   const rows = users.filter((u) => (!roleFilter || u.role_id === Number(roleFilter)) && `${u.full_name} ${u.email}`.toLowerCase().includes(q.toLowerCase()));
 
   const save = async () => {
@@ -36,16 +37,16 @@ export default function UsersPage() {
 
   return (
     <>
-      <PageHeader module="Module 1" title="Users & Roles" subtitle="Manage admin, staff and customer accounts" actions={<button className="btn" onClick={() => setEditing({ ...EMPTY })}>+ Add user</button>} />
+      <PageHeader module="Module 1" title="Users & Roles" subtitle="Manage manager, staff, boss and customer accounts" actions={<button className="btn" onClick={() => setEditing({ ...EMPTY })}>+ Add user</button>} />
       <div className="grid grid-4 mb">
-        {roles.map((r) => <StatCard key={r.id} label={<span className="cap">{r.name}</span>} value={users.filter((u) => u.role_id === r.id).length} />)}
+        {roles.map((r) => <StatCard key={r.id} label={<span className="cap">{labelRole(r.name)}</span>} value={users.filter((u) => u.role_id === r.id).length} />)}
         <StatCard label="Inactive" value={users.filter((u) => !u.is_active).length} tone="red" />
       </div>
       <div className="toolbar">
         <input placeholder="Search name or email…" value={q} onChange={(e) => setQ(e.target.value)} />
         <select value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)}>
           <option value="">All roles</option>
-          {roles.map((r) => <option key={r.id} value={r.id} className="cap">{r.name[0].toUpperCase() + r.name.slice(1)}</option>)}
+          {roles.map((r) => <option key={r.id} value={r.id} className="cap">{labelRole(r.name)[0].toUpperCase() + labelRole(r.name).slice(1)}</option>)}
         </select>
       </div>
       <Table
@@ -73,9 +74,9 @@ export default function UsersPage() {
             <Field label="Full name"><input value={editing.full_name} onChange={(e) => setEditing({ ...editing, full_name: e.target.value })} /></Field>
             <Field label="Phone"><input value={editing.phone} onChange={(e) => setEditing({ ...editing, phone: e.target.value })} /></Field>
             <div className="full"><Field label="Email"><input type="email" value={editing.email} onChange={(e) => setEditing({ ...editing, email: e.target.value })} /></Field></div>
-            <Field label="Role"><select value={editing.role_id} onChange={(e) => setEditing({ ...editing, role_id: Number(e.target.value) })}>{roles.map((r) => <option key={r.id} value={r.id} className="cap">{r.name[0].toUpperCase() + r.name.slice(1)}</option>)}</select></Field>
+            <Field label="Role"><select value={editing.role_id} onChange={(e) => setEditing({ ...editing, role_id: Number(e.target.value) })}>{roles.map((r) => <option key={r.id} value={r.id} className="cap">{labelRole(r.name)[0].toUpperCase() + labelRole(r.name).slice(1)}</option>)}</select></Field>
             <Field label="Status"><select value={editing.is_active} onChange={(e) => setEditing({ ...editing, is_active: Number(e.target.value) })}><option value={1}>Active</option><option value={0}>Inactive</option></select></Field>
-            {!editing.id && <div className="full"><Field label="Temporary password"><input type="password" placeholder="Hashed by Flask before saving" /></Field></div>}
+            {!editing.id && <div className="full"><Field label="Temporary password"><input type="password" minLength={8} value={editing.password} onChange={(e) => setEditing({ ...editing, password: e.target.value })} /></Field></div>}
           </div>
         )}
       </Modal>

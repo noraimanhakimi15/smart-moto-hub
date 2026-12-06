@@ -2,12 +2,12 @@
 -- Smart Moto-Hub - DUMMY seed data (dev only)
 -- Replace products/prices/suppliers with real X-One Motorsport data
 -- once the shop gives you their list. Run AFTER schema.sql. Safe to re-run (INSERT IGNORE).
--- Users are NOT seeded here: create the first admin via the
+-- Users are NOT seeded here: create the first manager via the
 -- Module 1 register/seed script (passwords must be hashed).
 -- ============================================================
 USE smart_moto_hub;
 
-INSERT IGNORE INTO roles (id, name) VALUES (1,'admin'), (2,'staff'), (3,'customer');
+INSERT IGNORE INTO roles (id, name) VALUES (1,'manager'), (2,'staff'), (3,'customer'), (4,'boss');
 
 INSERT IGNORE INTO categories (id, name, description) VALUES
  (1, 'Drivetrain',  'Chains and sprockets'),

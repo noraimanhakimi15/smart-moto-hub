@@ -9,10 +9,10 @@ export default function SalesReportPage() {
   const [products] = useApi('/products');
   const [period, setPeriod] = useState('daily');
 
-  const valid = orders.filter((o) => o.status !== 'CANCELLED');
+  const valid = orders.filter((o) => ['PAID', 'COMPLETED'].includes(o.status));
   const validIds = new Set(valid.map((o) => o.id));
   const lines = items.filter((i) => validIds.has(i.order_id));
-  const revenue = lines.reduce((s, i) => s + i.unit_price * i.quantity, 0);
+  const revenue = valid.reduce((s, order) => s + Number(order.total_amount), 0);
   const cost = lines.reduce((s, i) => s + i.unit_cost * i.quantity, 0);
   const profit = revenue - cost;
 

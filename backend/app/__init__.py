@@ -1,12 +1,23 @@
+from dotenv import load_dotenv
 from flask import Flask
 from flask_cors import CORS
-from dotenv import load_dotenv
+from sqlalchemy import text
+
+from .config import configure
+from .extensions import db, jwt
+from . import models  # ensure all ORM tables are registered before create_all()
+from .models import EmissionFactor, FAQ
 
 
-def create_app():
+def create_app(config_override=None):
     load_dotenv()
     app = Flask(__name__)
-    CORS(app)
+    configure(app)
+    if config_override:
+        app.config.update(config_override)
+    CORS(app, origins=app.config["CORS_ORIGINS"])
+    db.init_app(app)
+    jwt.init_app(app)
 
     from .m1_users import bp as m1
     from .m2_inventory import bp as m2
@@ -16,5 +27,32 @@ def create_app():
 
     for bp in (m1, m2, m3, m4, m5):
         app.register_blueprint(bp)
+
+    # Creates module-specific tables if they are missing. This is additive and
+    # does not alter or drop the existing shared tables.
+    with app.app_context():
+        db.create_all()
+        if not FAQ.query.first():
+            db.session.add_all([
+                FAQ(question="Do you install parts?", answer="Yes, installation is available at the shop. Labour charges depend on the part."),
+                FAQ(question="Opening hours?", answer="Monday to Saturday, 10am to 7pm. Closed Sunday."),
+                FAQ(question="Can I return a wrong part?", answer="Unused parts in original packaging can be exchanged within 7 days."),
+            ])
+        if not EmissionFactor.query.first():
+            db.session.add_all([
+                EmissionFactor(name="Van delivery (diesel)", unit="kg CO2e / trip", value=6.8, source="Illustrative estimate; replace with a cited local source."),
+                EmissionFactor(name="Paper receipt", unit="g per receipt", value=2.5, source="Illustrative estimate; replace with a cited source."),
+                EmissionFactor(name="Delivery savings per consolidated trip", unit="RM / trip", value=25, source="Illustrative estimate; replace with X-One supplier cost evidence."),
+            ])
+        db.session.commit()
+
+    @app.get("/api/health")
+    def health():
+        try:
+            db.session.execute(text("SELECT 1"))
+            return {"status": "ok", "database": "connected"}
+        except Exception:
+            db.session.rollback()
+            return {"status": "error", "database": "unavailable"}, 503
 
     return app

@@ -3,9 +3,10 @@
 // Tables marked "NOT IN ERD YET" are placeholders the team still needs to design.
 
 export const roles = [
-  { id: 1, name: 'admin' },
+  { id: 1, name: 'manager' },
   { id: 2, name: 'staff' },
   { id: 3, name: 'customer' },
+  { id: 4, name: 'boss' },
 ];
 
 export const users = [
@@ -14,6 +15,7 @@ export const users = [
   { id: 3, role_id: 2, full_name: 'Amir Staff', email: 'amir@xone.my', phone: '017-8889900', is_active: 0, created_at: '2026-09-30 14:00', updated_at: '2026-10-20 16:40' },
   { id: 4, role_id: 3, full_name: 'Danial Customer', email: 'danial@gmail.com', phone: '011-5556677', is_active: 1, created_at: '2026-10-05 20:15', updated_at: '2026-10-05 20:15' },
   { id: 5, role_id: 3, full_name: 'Mei Ling', email: 'meiling@gmail.com', phone: '016-1112233', is_active: 1, created_at: '2026-10-11 08:45', updated_at: '2026-10-11 08:45' },
+  { id: 6, role_id: 4, full_name: 'X-One Boss', email: 'boss@xone.my', phone: '012-0000000', is_active: 1, created_at: '2026-10-12 09:00', updated_at: '2026-10-12 09:00' },
 ];
 
 export const categories = [

@@ -15,7 +15,7 @@ function stockStatus(p) {
 
 export default function ProductsPage() {
   const [products, setProducts] = useApi('/products');
-  const [categories] = useApi('/categories');
+  const [categories, setCategories] = useApi('/categories');
   const [suppliers] = useApi('/suppliers');
   const [models] = useApi('/motorcycle-models');
   const [compat, setCompat] = useApi('/product-compatibility');
@@ -23,6 +23,8 @@ export default function ProductsPage() {
   const [cat, setCat] = useState('');
   const [onlyLow, setOnlyLow] = useState(false);
   const [editing, setEditing] = useState(null);
+  const [showCategories, setShowCategories] = useState(false);
+  const [categoryEditing, setCategoryEditing] = useState(null);
 
   const catName = (id) => categories.find((c) => c.id === id)?.name ?? '-';
   const fits = (pid) => compat.filter((c) => c.product_id === pid).map((c) => models.find((m) => m.id === c.motorcycle_model_id)).filter(Boolean);
@@ -35,9 +37,16 @@ export default function ProductsPage() {
   const open = (p) => setEditing(p ? { ...p, compat: compat.filter((c) => c.product_id === p.id).map((c) => c.motorcycle_model_id) } : { ...EMPTY });
   const save = async () => {
     const { compat: ids, ...product } = editing;
+    const openingStock = product.id ? 0 : Number(product.stock_qty ?? 0);
+    if (!product.id) product.stock_qty = 0;
     const saved = product.id ? await api.put(`/products/${product.id}`, product) : await api.post('/products', product);
+    if (openingStock > 0) {
+      await api.post('/stock-movements', { product_id: saved.id, movement_type: 'IN', quantity: openingStock, note: 'Opening stock' });
+      saved.stock_qty = openingStock;
+    }
+    const compatibility = await api.put(`/product-compatibility/${saved.id}`, { motorcycle_model_ids: ids });
     setProducts(product.id ? products.map((p) => (p.id === saved.id ? saved : p)) : [...products, saved]);
-    setCompat([...compat.filter((c) => c.product_id !== saved.id), ...ids.map((m) => ({ product_id: saved.id, motorcycle_model_id: m }))]);
+    setCompat([...compat.filter((c) => c.product_id !== saved.id), ...compatibility]);
     setEditing(null);
   };
   const del = async (p) => {
@@ -47,11 +56,25 @@ export default function ProductsPage() {
   };
   const toggleModel = (id) => setEditing({ ...editing, compat: editing.compat.includes(id) ? editing.compat.filter((x) => x !== id) : [...editing.compat, id] });
   const set = (k, num) => (e) => setEditing({ ...editing, [k]: num ? Number(e.target.value) : e.target.value });
+  const saveCategory = async () => {
+    const saved = categoryEditing.id
+      ? await api.put(`/categories/${categoryEditing.id}`, categoryEditing)
+      : await api.post('/categories', categoryEditing);
+    setCategories(categoryEditing.id
+      ? categories.map((category) => (category.id === saved.id ? saved : category))
+      : [...categories, saved]);
+    setCategoryEditing(null);
+  };
+  const deleteCategory = async (category) => {
+    if (!confirm(`Delete category ${category.name}?`)) return;
+    await api.del(`/categories/${category.id}`);
+    setCategories(categories.filter((row) => row.id !== category.id));
+  };
 
   return (
     <>
       <PageHeader module="Module 2" title="Products" subtitle="Parts, prices, stock levels and which bikes they fit"
-        actions={<><button className="btn btn-ghost">Categories</button><button className="btn" onClick={() => open(null)}>+ Add part</button></>} />
+        actions={<><button className="btn btn-ghost" onClick={() => setShowCategories(true)}>Categories</button><button className="btn" onClick={() => open(null)}>+ Add part</button></>} />
       <div className="grid grid-4 mb">
         <StatCard label="Active SKUs" value={products.length} />
         <StatCard label="Stock value (cost)" value={rm(stockValue)} tone="blue" />
@@ -90,11 +113,12 @@ export default function ProductsPage() {
             <Field label="Supplier"><select value={editing.supplier_id} onChange={set('supplier_id', true)}>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>
             <Field label="Cost price (RM)"><input type="number" step="0.01" value={editing.cost_price} onChange={set('cost_price', true)} /></Field>
             <Field label="Selling price (RM)"><input type="number" step="0.01" value={editing.selling_price} onChange={set('selling_price', true)} /></Field>
-            <Field label="Stock qty"><input type="number" value={editing.stock_qty} onChange={set('stock_qty', true)} /></Field>
+            <Field label="Stock qty"><input type="number" value={editing.stock_qty} disabled={!!editing.id} onChange={set('stock_qty', true)} /></Field>
+            {editing.id && <div className="full muted" style={{ fontSize: 12 }}>Record stock changes from Stock Movements so every adjustment is tracked.</div>}
             <Field label="Re-order level"><input type="number" value={editing.reorder_level} onChange={set('reorder_level', true)} /></Field>
             <div className="full"><Field label="Description"><textarea rows={2} value={editing.description} onChange={set('description')} /></Field></div>
             <div className="full">
-              <Field label="Compatible motorcycle models (used by the AI chatbot)">
+              <Field label="Compatible motorcycle models (used by the parts assistant)">
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                   {models.map((m) => (
                     <button type="button" key={m.id} onClick={() => toggleModel(m.id)} className={`pay-opt ${editing.compat.includes(m.id) ? 'active' : ''}`} style={{ padding: '6px 10px' }}>
@@ -106,6 +130,20 @@ export default function ProductsPage() {
             </div>
           </div>
         )}
+      </Modal>
+
+      <Modal open={showCategories} title="Manage categories" onClose={() => { setShowCategories(false); setCategoryEditing(null); }}
+        footer={categoryEditing && <><button className="btn btn-ghost" onClick={() => setCategoryEditing(null)}>Cancel</button><button className="btn" onClick={saveCategory}>Save category</button></>}>
+        <div style={{ display: 'grid', gap: 10 }}>
+          {categories.map((category) => <div key={category.id} className="cart-line">
+            <div><strong>{category.name}</strong><div className="muted">{category.description}</div></div>
+            <div className="row-actions"><button className="link-btn" onClick={() => setCategoryEditing({ ...category })}>Edit</button><button className="link-btn danger" onClick={() => deleteCategory(category)}>Delete</button></div>
+          </div>)}
+          {categoryEditing ? <>
+            <Field label="Name"><input value={categoryEditing.name} onChange={(e) => setCategoryEditing({ ...categoryEditing, name: e.target.value })} /></Field>
+            <Field label="Description"><input value={categoryEditing.description ?? ''} onChange={(e) => setCategoryEditing({ ...categoryEditing, description: e.target.value })} /></Field>
+          </> : <button className="btn btn-ghost" onClick={() => setCategoryEditing({ name: '', description: '' })}>+ Add category</button>}
+        </div>
       </Modal>
     </>
   );

@@ -1,5 +1,6 @@
 import { PageHeader, Badge, Card } from '../../components/ui.jsx';
 import { useApi, rm } from '../../hooks/useApi.js';
+import { api } from '../../api/client.js';
 
 // MODULE 5 — Smart supplier batching. Groups low-stock parts by supplier into one order.
 // Owner approves each batch (proposal section E).
@@ -11,15 +12,22 @@ export default function BatchingPage() {
   const tripFactor = factors.find((f) => f.id === 1)?.value ?? 0;
 
   const sName = (id) => suppliers.find((s) => s.id === id)?.name;
-  const setStatus = (b, status) => setBatches(batches.map((x) => (x.id === b.id ? { ...x, status } : x)));
+  const setStatus = async (b, status) => {
+    const saved = await api.put(`/batch-orders/${b.id}`, { status });
+    setBatches(batches.map((row) => (row.id === saved.id ? saved : row)));
+  };
+  const suggest = async () => {
+    const created = await api.post('/batch-orders/suggest', {});
+    setBatches([...batches, ...created]);
+  };
 
   // Suggest new batches from current low stock (what Flask would compute)
-  const low = products.filter((p) => p.stock_qty <= p.reorder_level);
+  const low = products.filter((p) => p.is_active && p.supplier_id && p.stock_qty <= p.reorder_level);
   const grouped = Object.values(low.reduce((m, p) => ({ ...m, [p.supplier_id]: [...(m[p.supplier_id] ?? []), p] }), {}));
 
   return (
     <>
-      <PageHeader module="Module 5" title="Supplier Batching" subtitle="Combine re-orders per supplier: fewer trips, less fuel, less CO₂e" />
+      <PageHeader module="Module 5" title="Supplier Batching" subtitle="Combine re-orders per supplier: fewer trips, less fuel, less CO₂e" actions={<button className="btn" onClick={suggest}>Generate suggestions</button>} />
       <Card title="Low-stock parts grouped by supplier" className="mb">
         <div className="grid grid-3">
           {grouped.map((ps) => (

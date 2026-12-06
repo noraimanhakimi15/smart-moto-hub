@@ -4,18 +4,15 @@ import { useApi, rm } from '../../hooks/useApi.js';
 import { askChatbot } from '../../api/client.js';
 import { useCart } from '../../context/cart.js';
 
-// MODULE 4 — AI Technical Consultation (Rizat), customer side.
-// Flask: POST /api/chatbot/ask -> query compatible in-stock products from MySQL -> send ONLY those to Gemini
-// -> Gemini writes the reply. Bot can never recommend a part that isn't in the DB.
+// MODULE 4 — customer parts consultation using database compatibility and FAQ rules.
 export default function ChatbotPage() {
   const [models] = useApi('/motorcycle-models');
-  const [faqs] = useApi('/faqs');
   const { add } = useCart();
   const [model, setModel] = useState('');
   const [budget, setBudget] = useState('');
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
-  const [msgs, setMsgs] = useState([{ from: 'bot', text: 'Hi! I\'m the X-One virtual mechanic. Pick your motorcycle on the left, then tell me what you need.' }]);
+  const [msgs, setMsgs] = useState([{ from: 'bot', text: 'Hi! I\'m the X-One parts assistant. Pick your motorcycle on the left, then tell me what you need.' }]);
   const end = useRef(null);
   useEffect(() => { end.current?.scrollIntoView({ behavior: 'smooth' }); }, [msgs]);
 
@@ -23,13 +20,15 @@ export default function ChatbotPage() {
     if (!text.trim()) return;
     setMsgs((m) => [...m, { from: 'me', text }]);
     setInput('');
-    const faq = faqs.find((f) => text.toLowerCase().includes(f.question.toLowerCase().split(' ').slice(-2).join(' ').replace('?', '')));
-    if (faq) return setMsgs((m) => [...m, { from: 'bot', text: faq.answer }]);
-    if (!model) return setMsgs((m) => [...m, { from: 'bot', text: 'Which motorcycle do you ride? Select it on the left so I only suggest parts that fit.' }]);
     setBusy(true);
-    const res = await askChatbot({ motorcycle_model_id: model, budget, message: text });
-    setMsgs((m) => [...m, { from: 'bot', text: res.reply, products: res.products }]);
-    setBusy(false);
+    try {
+      const res = await askChatbot({ motorcycle_model_id: model || null, budget, message: text });
+      setMsgs((m) => [...m, { from: 'bot', text: res.reply, products: res.products, provider: res.provider }]);
+    } catch (error) {
+      setMsgs((m) => [...m, { from: 'bot', text: error.message || 'The consultation service is unavailable. Please try again.' }]);
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -59,6 +58,7 @@ export default function ChatbotPage() {
           {msgs.map((m, i) => (
             <div key={i} className={`msg ${m.from}`}>
               {m.text}
+              {m.provider && <small className="muted" style={{ display: 'block', marginTop: 6 }}>Source: {m.provider}</small>}
               {m.products?.length > 0 && (
                 <div className="rec">
                   {m.products.map((p) => (
@@ -78,7 +78,7 @@ export default function ChatbotPage() {
           <input value={input} onChange={(e) => setInput(e.target.value)} placeholder="Ask in English or BM…" />
           <button className="btn" disabled={busy}>Send</button>
         </form>
-        <div className="ai-note">AI replies (Google Gemini) are limited to parts in X-One's database. Staff can confirm before you buy.</div>
+        <div className="ai-note">Recommendations use X-One's verified compatibility and stock records. Ask staff to confirm fitment before purchase.</div>
       </div>
     </div>
   );

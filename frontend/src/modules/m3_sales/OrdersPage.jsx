@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { PageHeader, Table, Badge, Modal } from '../../components/ui.jsx';
 import { StatusBadge } from '../../pages/DashboardPage.jsx';
 import { useApi, rm } from '../../hooks/useApi.js';
+import { api } from '../../api/client.js';
 
 // MODULE 3 — Orders list (POS + online). Update status / void (CANCELLED) here.
 export default function OrdersPage() {
@@ -17,7 +18,11 @@ export default function OrdersPage() {
 
   const uName = (id) => users.find((u) => u.id === id)?.full_name;
   const rows = orders.filter((o) => (!type || o.order_type === type) && (!status || o.status === status));
-  const setOrderStatus = (o, s) => { setOrders(orders.map((x) => (x.id === o.id ? { ...x, status: s } : x))); setView({ ...o, status: s }); };
+  const setOrderStatus = async (o, s) => {
+    const saved = await api.put(`/orders/${o.id}`, { status: s });
+    setOrders(orders.map((x) => (x.id === saved.id ? saved : x)));
+    setView(saved);
+  };
 
   return (
     <>
@@ -42,11 +47,11 @@ export default function OrdersPage() {
 
       <Modal open={!!view} title={view ? `ORD-${view.id}` : ''} onClose={() => setView(null)}
         footer={view && <>
-          {view.status !== 'CANCELLED' && view.status !== 'COMPLETED' && <button className="btn btn-ghost" onClick={() => setOrderStatus(view, 'COMPLETED')}>Mark completed</button>}
+          {view.status === 'PAID' && <button className="btn btn-ghost" onClick={() => setOrderStatus(view, 'COMPLETED')}>Mark completed</button>}
           {view.status !== 'CANCELLED' && <button className="btn btn-danger" onClick={() => setOrderStatus(view, 'CANCELLED')}>Void order</button>}
           {invoices.find((i) => i.order_id === view.id)
             ? <Link className="btn" to={`/admin/e-invoices/${invoices.find((i) => i.order_id === view.id).id}`}>View e-invoice</Link>
-            : view.status !== 'CANCELLED' && <Link className="btn" to={`/admin/e-invoices/new?order=${view.id}`}>Issue e-invoice</Link>}
+            : ['PAID', 'COMPLETED'].includes(view.status) && <Link className="btn" to={`/admin/e-invoices/new?order=${view.id}`}>Issue e-invoice</Link>}
         </>}>
         {view && (
           <>

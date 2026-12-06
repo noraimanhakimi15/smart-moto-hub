@@ -1,0 +1,211 @@
+"""Shared models. Each module owner adds their own models in their own
+module folder (or appends here after telling the group)."""
+from .extensions import db
+from sqlalchemy.sql import func
+
+
+class Role(db.Model):
+    __tablename__ = "roles"
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(20), unique=True, nullable=False)
+
+
+class User(db.Model):
+    __tablename__ = "users"
+    id = db.Column(db.Integer, primary_key=True)
+    role_id = db.Column(db.Integer, db.ForeignKey("roles.id"), nullable=False)
+    full_name = db.Column(db.String(100), nullable=False)
+    email = db.Column(db.String(120), unique=True, nullable=False)
+    phone = db.Column(db.String(20))
+    password_hash = db.Column(db.String(255), nullable=False)
+    is_active = db.Column(db.Boolean, nullable=False, default=True)
+    created_at = db.Column(db.DateTime, nullable=False, server_default=func.now())
+    updated_at = db.Column(
+        db.DateTime,
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+    role = db.relationship("Role")
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "role_id": self.role_id,
+            "full_name": self.full_name,
+            "email": self.email,
+            "phone": self.phone,
+            "role": self.role.name,
+            "is_active": self.is_active,
+            "created_at": self.created_at.isoformat(sep=" ", timespec="seconds") if self.created_at else None,
+            "updated_at": self.updated_at.isoformat(sep=" ", timespec="seconds") if self.updated_at else None,
+        }
+
+
+# Module 2: shared inventory and compatibility tables.
+from sqlalchemy.dialects import mysql
+
+
+class Category(db.Model):
+    __tablename__ = "categories"
+    id = db.Column(mysql.INTEGER(unsigned=True), primary_key=True)
+    name = db.Column(db.String(80), unique=True, nullable=False)
+    description = db.Column(db.String(255))
+
+
+class Supplier(db.Model):
+    __tablename__ = "suppliers"
+    id = db.Column(mysql.INTEGER(unsigned=True), primary_key=True)
+    name = db.Column(db.String(120), nullable=False)
+    contact_person = db.Column(db.String(100))
+    phone = db.Column(db.String(20))
+    email = db.Column(db.String(120))
+    address = db.Column(db.String(255))
+    lead_time_days = db.Column(mysql.SMALLINT(unsigned=True), nullable=False, default=3)
+    is_active = db.Column(db.Boolean, nullable=False, default=True)
+
+
+class Product(db.Model):
+    __tablename__ = "products"
+    id = db.Column(mysql.INTEGER(unsigned=True), primary_key=True)
+    sku = db.Column(db.String(40), unique=True, nullable=False)
+    name = db.Column(db.String(150), nullable=False)
+    description = db.Column(db.Text)
+    category_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("categories.id"), nullable=False)
+    supplier_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("suppliers.id"))
+    cost_price = db.Column(db.Numeric(10, 2), nullable=False, default=0)
+    selling_price = db.Column(db.Numeric(10, 2), nullable=False)
+    stock_qty = db.Column(db.Integer, nullable=False, default=0)
+    reorder_level = db.Column(db.Integer, nullable=False, default=5)
+    image_url = db.Column(db.String(255))
+    is_active = db.Column(db.Boolean, nullable=False, default=True)
+    created_at = db.Column(db.DateTime, nullable=False, server_default=func.now())
+    updated_at = db.Column(db.DateTime, nullable=False, server_default=func.now(), onupdate=func.now())
+
+
+class MotorcycleModel(db.Model):
+    __tablename__ = "motorcycle_models"
+    id = db.Column(mysql.INTEGER(unsigned=True), primary_key=True)
+    brand = db.Column(db.String(40), nullable=False)
+    model = db.Column(db.String(60), nullable=False)
+    engine_cc = db.Column(mysql.SMALLINT(unsigned=True))
+    year_from = db.Column(mysql.SMALLINT(unsigned=True))
+    year_to = db.Column(mysql.SMALLINT(unsigned=True))
+
+
+class ProductCompatibility(db.Model):
+    __tablename__ = "product_compatibility"
+    product_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("products.id", ondelete="CASCADE"), primary_key=True)
+    motorcycle_model_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("motorcycle_models.id", ondelete="CASCADE"), primary_key=True)
+
+
+class StockMovement(db.Model):
+    __tablename__ = "stock_movements"
+    id = db.Column(mysql.INTEGER(unsigned=True), primary_key=True)
+    product_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("products.id"), nullable=False)
+    user_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("users.id", ondelete="SET NULL"))
+    movement_type = db.Column(mysql.ENUM("IN", "OUT", "ADJUST"), nullable=False)
+    quantity = db.Column(db.Integer, nullable=False)
+    reference = db.Column(db.String(60))
+    note = db.Column(db.String(255))
+    created_at = db.Column(db.DateTime, nullable=False, server_default=func.now())
+
+
+class SalesOrder(db.Model):
+    __tablename__ = "orders"
+    id = db.Column(mysql.INTEGER(unsigned=True), primary_key=True)
+    customer_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("users.id", ondelete="SET NULL"))
+    staff_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("users.id", ondelete="SET NULL"))
+    order_type = db.Column(mysql.ENUM("POS", "ONLINE"), nullable=False)
+    status = db.Column(mysql.ENUM("PENDING", "PAID", "COMPLETED", "CANCELLED"), nullable=False, default="PENDING")
+    payment_method = db.Column(db.String(30))
+    total_amount = db.Column(db.Numeric(10, 2), nullable=False, default=0)
+    created_at = db.Column(db.DateTime, nullable=False, server_default=func.now())
+
+
+class OrderItem(db.Model):
+    __tablename__ = "order_items"
+    id = db.Column(mysql.INTEGER(unsigned=True), primary_key=True)
+    order_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("orders.id", ondelete="CASCADE"), nullable=False)
+    product_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("products.id"), nullable=False)
+    quantity = db.Column(db.Integer, nullable=False)
+    unit_price = db.Column(db.Numeric(10, 2), nullable=False)
+    unit_cost = db.Column(db.Numeric(10, 2), nullable=False, default=0)
+
+
+# Module-specific tables. create_all() creates these when absent; it never drops
+# or rewrites the existing shared MySQL tables.
+class AuditLog(db.Model):
+    __tablename__ = "audit_logs"
+    id = db.Column(mysql.INTEGER(unsigned=True), primary_key=True)
+    user_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("users.id", ondelete="SET NULL"))
+    action = db.Column(db.String(20), nullable=False)
+    entity = db.Column(db.String(80), nullable=False)
+    entity_id = db.Column(mysql.INTEGER(unsigned=True))
+    detail = db.Column(db.String(500))
+    created_at = db.Column(db.DateTime, nullable=False, server_default=func.now())
+
+
+class EInvoice(db.Model):
+    __tablename__ = "e_invoices"
+    id = db.Column(mysql.INTEGER(unsigned=True), primary_key=True)
+    order_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("orders.id"), nullable=False, unique=True)
+    invoice_no = db.Column(db.String(40), nullable=False, unique=True)
+    buyer_name = db.Column(db.String(120), nullable=False)
+    buyer_tin = db.Column(db.String(30), nullable=False, default="EI00000000010")
+    total_excl_tax = db.Column(db.Numeric(10, 2), nullable=False)
+    tax_amount = db.Column(db.Numeric(10, 2), nullable=False, default=0)
+    total_incl_tax = db.Column(db.Numeric(10, 2), nullable=False)
+    status = db.Column(db.String(40), nullable=False, default="VALID (sandbox)")
+    issued_at = db.Column(db.DateTime, nullable=False, server_default=func.now())
+
+
+class FAQ(db.Model):
+    __tablename__ = "faqs"
+    id = db.Column(mysql.INTEGER(unsigned=True), primary_key=True)
+    question = db.Column(db.String(255), nullable=False)
+    answer = db.Column(db.Text, nullable=False)
+    is_active = db.Column(db.Boolean, nullable=False, default=True)
+    created_at = db.Column(db.DateTime, nullable=False, server_default=func.now())
+
+
+class ChatLog(db.Model):
+    __tablename__ = "chat_logs"
+    id = db.Column(mysql.INTEGER(unsigned=True), primary_key=True)
+    user_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("users.id", ondelete="SET NULL"))
+    motorcycle_model_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("motorcycle_models.id", ondelete="SET NULL"))
+    question = db.Column(db.String(1000), nullable=False)
+    recommended_product_ids = db.Column(db.JSON, nullable=False, default=list)
+    flagged_wrong = db.Column(db.Boolean, nullable=False, default=False)
+    created_at = db.Column(db.DateTime, nullable=False, server_default=func.now())
+
+
+class TradeIn(db.Model):
+    __tablename__ = "trade_ins"
+    id = db.Column(mysql.INTEGER(unsigned=True), primary_key=True)
+    product_desc = db.Column(db.String(255), nullable=False)
+    material = db.Column(db.String(60), nullable=False)
+    weight_kg = db.Column(db.Numeric(10, 2), nullable=False)
+    customer_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("users.id", ondelete="SET NULL"))
+    created_at = db.Column(db.Date, nullable=False, server_default=func.current_date())
+
+
+class BatchOrder(db.Model):
+    __tablename__ = "batch_orders"
+    id = db.Column(mysql.INTEGER(unsigned=True), primary_key=True)
+    supplier_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("suppliers.id", ondelete="SET NULL"))
+    product_ids = db.Column(db.JSON, nullable=False, default=list)
+    separate_trips = db.Column(db.Integer, nullable=False, default=0)
+    batched_trips = db.Column(db.Integer, nullable=False, default=1)
+    status = db.Column(mysql.ENUM("SUGGESTED", "APPROVED", "REJECTED"), nullable=False, default="SUGGESTED")
+    created_at = db.Column(db.DateTime, nullable=False, server_default=func.now())
+
+
+class EmissionFactor(db.Model):
+    __tablename__ = "emission_factors"
+    id = db.Column(mysql.INTEGER(unsigned=True), primary_key=True)
+    name = db.Column(db.String(120), nullable=False)
+    unit = db.Column(db.String(40), nullable=False)
+    value = db.Column(db.Numeric(10, 3), nullable=False)
+    source = db.Column(db.String(255))

@@ -7,13 +7,20 @@ export function AuthProvider({ children }) {
     try { return JSON.parse(sessionStorage.getItem('smh_user')) ?? null; } catch { return null; }
   });
 
-  const login = (u) => {
+  const login = (u, token = null) => {
     setUser(u);
     try { sessionStorage.setItem('smh_user', JSON.stringify(u)); } catch { /* ignore */ }
+    try {
+      if (token) sessionStorage.setItem('smh_token', token);
+      else sessionStorage.removeItem('smh_token');
+    } catch { /* ignore */ }
   };
   const logout = () => {
     setUser(null);
-    try { sessionStorage.removeItem('smh_user'); } catch { /* ignore */ }
+    try {
+      sessionStorage.removeItem('smh_user');
+      sessionStorage.removeItem('smh_token');
+    } catch { /* ignore */ }
   };
 
   return <AuthContext.Provider value={{ user, login, logout }}>{children}</AuthContext.Provider>;

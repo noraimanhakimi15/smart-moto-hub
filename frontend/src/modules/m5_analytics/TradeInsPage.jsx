@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { PageHeader, Table, Modal, Field, StatCard } from '../../components/ui.jsx';
 import { useApi } from '../../hooks/useApi.js';
+import { api } from '../../api/client.js';
 
 // MODULE 5 — Recyclable trade-in log (needs a `trade_ins` table in the ERD).
 const EMPTY = { product_desc: '', material: 'Steel', weight_kg: 0, customer_id: '' };
@@ -9,10 +10,16 @@ export default function TradeInsPage() {
   const [rows, setRows] = useApi('/trade-ins');
   const [users] = useApi('/users');
   const [editing, setEditing] = useState(null);
-  const save = () => {
-    const rec = { ...editing, customer_id: editing.customer_id ? Number(editing.customer_id) : null, created_at: editing.created_at ?? new Date().toISOString().slice(0, 10) };
-    setRows(editing.id ? rows.map((r) => (r.id === editing.id ? rec : r)) : [...rows, { ...rec, id: Date.now() }]);
+  const save = async () => {
+    const rec = { ...editing, customer_id: editing.customer_id ? Number(editing.customer_id) : null };
+    const saved = editing.id ? await api.put(`/trade-ins/${editing.id}`, rec) : await api.post('/trade-ins', rec);
+    setRows(editing.id ? rows.map((row) => (row.id === saved.id ? saved : row)) : [...rows, saved]);
     setEditing(null);
+  };
+  const del = async (row) => {
+    if (!confirm(`Delete the ${row.material} trade-in record?`)) return;
+    await api.del(`/trade-ins/${row.id}`);
+    setRows(rows.filter((item) => item.id !== row.id));
   };
   const byMat = rows.reduce((m, r) => ({ ...m, [r.material]: (m[r.material] ?? 0) + r.weight_kg }), {});
 
@@ -29,7 +36,7 @@ export default function TradeInsPage() {
           { key: 'material', label: 'Material' },
           { key: 'weight_kg', label: 'Weight', align: 'right', render: (r) => `${r.weight_kg} kg` },
           { key: 'customer_id', label: 'From', render: (r) => users.find((u) => u.id === r.customer_id)?.full_name ?? <span className="muted">Walk-in</span> },
-          { key: 'a', label: '', align: 'right', render: (r) => <div className="row-actions"><button className="link-btn" onClick={() => setEditing({ ...r })}>Edit</button><button className="link-btn danger" onClick={() => setRows(rows.filter((x) => x.id !== r.id))}>Delete</button></div> },
+          { key: 'a', label: '', align: 'right', render: (r) => <div className="row-actions"><button className="link-btn" onClick={() => setEditing({ ...r })}>Edit</button><button className="link-btn danger" onClick={() => del(r)}>Delete</button></div> },
         ]}
         rows={rows}
       />

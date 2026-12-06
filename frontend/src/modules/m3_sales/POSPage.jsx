@@ -32,13 +32,16 @@ export default function POSPage() {
 
   const checkout = async () => {
     setBusy(true);
-    const order = await api.post('/orders', {
-      customer_id: null, staff_id: user.id, order_type: 'POS', status: 'COMPLETED', payment_method: pay, total_amount: total,
-      items: items.map((i) => ({ product_id: i.product.id, quantity: i.quantity, unit_price: i.product.selling_price, unit_cost: i.product.cost_price })),
-    });
-    clear();
-    setBusy(false);
-    nav(`/admin/e-invoices/new?order=${order.id}`);
+    try {
+      const order = await api.post('/orders', {
+        order_type: 'POS', payment_method: pay,
+        items: items.map((i) => ({ product_id: i.product.id, quantity: i.quantity })),
+      });
+      clear();
+      nav(`/admin/e-invoices/new?order=${order.id}`);
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -95,7 +98,7 @@ export default function POSPage() {
               {change !== null && <div><span className="muted">Change</span><strong style={{ color: change < 0 ? 'var(--red)' : 'var(--green)' }}>{rm(change)}</strong></div>}
             </div>
           )}
-          <button className="btn btn-block" disabled={!items.length || busy || (change !== null && change < 0)} onClick={checkout}>
+          <button className="btn btn-block" disabled={!items.length || busy || (pay === 'CASH' && (!cashGiven || Number(cashGiven) < total))} onClick={checkout}>
             {busy ? 'Processing…' : `Charge ${rm(total)} & issue e-invoice`}
           </button>
         </Card>

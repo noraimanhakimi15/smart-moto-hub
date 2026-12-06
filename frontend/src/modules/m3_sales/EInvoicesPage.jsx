@@ -6,12 +6,13 @@ import { useApi, rm } from '../../hooks/useApi.js';
 // Needs an `e_invoices` table in the ERD.
 export default function EInvoicesPage() {
   const [invoices] = useApi('/e-invoices');
-  const total = invoices.reduce((s, i) => s + i.total_incl_tax, 0);
+  const validInvoices = invoices.filter((invoice) => !invoice.status?.startsWith('VOID'));
+  const total = validInvoices.reduce((s, i) => s + i.total_incl_tax, 0);
   return (
     <>
       <PageHeader module="Module 3" title="e-Invoice Register" subtitle="MyInvois-aligned e-invoices (sandbox — not submitted to LHDN)" actions={<button className="btn btn-ghost" onClick={() => window.print()}>Export</button>} />
       <div className="grid grid-3 mb">
-        <StatCard label="Invoices issued" value={invoices.length} tone="accent" />
+        <StatCard label="Valid demo invoices" value={validInvoices.length} tone="accent" />
         <StatCard label="Total invoiced" value={rm(total)} tone="blue" />
         <StatCard label="Paper receipts avoided" value={invoices.length} hint="feeds Module 5 green report" tone="green" />
       </div>

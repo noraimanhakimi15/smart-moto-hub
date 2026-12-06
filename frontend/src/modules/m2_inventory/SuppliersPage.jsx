@@ -17,6 +17,11 @@ export default function SuppliersPage() {
     setSuppliers(editing.id ? suppliers.map((x) => (x.id === s.id ? s : x)) : [...suppliers, s]);
     setEditing(null);
   };
+  const del = async (supplier) => {
+    if (!confirm(`Delete ${supplier.name}?`)) return;
+    await api.del(`/suppliers/${supplier.id}`);
+    setSuppliers(suppliers.filter((row) => row.id !== supplier.id));
+  };
   const set = (k, num) => (e) => setEditing({ ...editing, [k]: num ? Number(e.target.value) : e.target.value });
 
   return (
@@ -31,7 +36,7 @@ export default function SuppliersPage() {
           { key: 'lead_time_days', label: 'Lead time', align: 'right', render: (r) => `${r.lead_time_days} days` },
           { key: 'n', label: 'Parts', align: 'right', render: (r) => products.filter((p) => p.supplier_id === r.id).length },
           { key: 'is_active', label: 'Status', render: (r) => <Badge tone={r.is_active ? 'green' : 'red'}>{r.is_active ? 'Active' : 'Inactive'}</Badge> },
-          { key: 'a', label: '', align: 'right', render: (r) => <div className="row-actions"><button className="link-btn" onClick={() => setEditing({ ...r })}>Edit</button><button className="link-btn danger" onClick={() => setSuppliers(suppliers.filter((x) => x.id !== r.id))}>Delete</button></div> },
+          { key: 'a', label: '', align: 'right', render: (r) => <div className="row-actions"><button className="link-btn" onClick={() => setEditing({ ...r })}>Edit</button><button className="link-btn danger" onClick={() => del(r)}>Delete</button></div> },
         ]}
         rows={suppliers}
       />

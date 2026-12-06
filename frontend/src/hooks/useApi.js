@@ -7,7 +7,10 @@ export function useApi(path) {
   const [loading, setLoading] = useState(true);
   useEffect(() => {
     let alive = true;
-    api.get(path).then((d) => alive && (setData(d), setLoading(false)));
+    api.get(path)
+      .then((d) => alive && setData(d))
+      .catch((error) => alive && console.error(`Failed to load ${path}:`, error.message))
+      .finally(() => alive && setLoading(false));
     return () => { alive = false; };
   }, [path]);
   return [data, setData, loading];

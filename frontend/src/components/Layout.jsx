@@ -4,27 +4,27 @@ import { useCart } from '../context/cart.js';
 
 // Sidebar entries grouped by module. `roles` = who can see it.
 const NAV = [
-  { group: 'Overview', items: [{ to: '/admin', label: 'Dashboard', roles: [ROLE.ADMIN, ROLE.STAFF], end: true }] },
+  { group: 'Overview', items: [{ to: '/admin', label: 'Dashboard', roles: [ROLE.MANAGER, ROLE.STAFF, ROLE.BOSS], end: true }] },
   { group: 'M1 · Users', items: [
-    { to: '/admin/users', label: 'Users & Roles', roles: [ROLE.ADMIN] },
-    { to: '/admin/audit-log', label: 'Audit Log', roles: [ROLE.ADMIN] },
+    { to: '/admin/users', label: 'Users & Roles', roles: [ROLE.MANAGER] },
+    { to: '/admin/audit-log', label: 'Audit Log', roles: [ROLE.MANAGER, ROLE.BOSS] },
   ] },
   { group: 'M2 · Inventory', items: [
-    { to: '/admin/products', label: 'Products', roles: [ROLE.ADMIN, ROLE.STAFF] },
-    { to: '/admin/stock-movements', label: 'Stock Movements', roles: [ROLE.ADMIN, ROLE.STAFF] },
-    { to: '/admin/suppliers', label: 'Suppliers', roles: [ROLE.ADMIN] },
+    { to: '/admin/products', label: 'Products', roles: [ROLE.MANAGER, ROLE.STAFF] },
+    { to: '/admin/stock-movements', label: 'Stock Movements', roles: [ROLE.MANAGER, ROLE.STAFF] },
+    { to: '/admin/suppliers', label: 'Suppliers', roles: [ROLE.MANAGER] },
   ] },
   { group: 'M3 · Sales', items: [
-    { to: '/admin/pos', label: 'POS', roles: [ROLE.ADMIN, ROLE.STAFF] },
-    { to: '/admin/orders', label: 'Orders', roles: [ROLE.ADMIN, ROLE.STAFF] },
-    { to: '/admin/e-invoices', label: 'e-Invoices', roles: [ROLE.ADMIN, ROLE.STAFF] },
-    { to: '/admin/sales-report', label: 'Sales Report', roles: [ROLE.ADMIN] },
+    { to: '/admin/pos', label: 'POS', roles: [ROLE.MANAGER, ROLE.STAFF] },
+    { to: '/admin/orders', label: 'Orders', roles: [ROLE.MANAGER, ROLE.STAFF] },
+    { to: '/admin/e-invoices', label: 'e-Invoices', roles: [ROLE.MANAGER, ROLE.STAFF] },
+    { to: '/admin/sales-report', label: 'Sales Report', roles: [ROLE.MANAGER, ROLE.BOSS] },
   ] },
-  { group: 'M4 · AI Consult', items: [{ to: '/admin/consultation', label: 'Chatbot Admin', roles: [ROLE.ADMIN] }] },
+  { group: 'M4 · Parts Consultation', items: [{ to: '/admin/consultation', label: 'Consultation Admin', roles: [ROLE.MANAGER] }] },
   { group: 'M5 · Green & Finance', items: [
-    { to: '/admin/green', label: 'Green Analytics', roles: [ROLE.ADMIN] },
-    { to: '/admin/batching', label: 'Supplier Batching', roles: [ROLE.ADMIN] },
-    { to: '/admin/trade-ins', label: 'Trade-in Log', roles: [ROLE.ADMIN, ROLE.STAFF] },
+    { to: '/admin/green', label: 'Green Analytics', roles: [ROLE.MANAGER, ROLE.BOSS] },
+    { to: '/admin/batching', label: 'Supplier Batching', roles: [ROLE.MANAGER] },
+    { to: '/admin/trade-ins', label: 'Trade-in Log', roles: [ROLE.MANAGER, ROLE.STAFF] },
   ] },
 ];
 
@@ -55,7 +55,7 @@ export function AdminLayout() {
         <div className="sidebar-foot">
           <div className="me">
             <span className="avatar">{user.full_name[0]}</span>
-            <div><strong>{user.full_name}</strong><small>{user.role_id === ROLE.ADMIN ? 'Admin' : 'Staff'}</small></div>
+            <div><strong>{user.full_name}</strong><small>{({ [ROLE.MANAGER]: 'Manager', [ROLE.STAFF]: 'Staff', [ROLE.BOSS]: 'Boss' })[user.role_id] ?? 'Customer'}</small></div>
           </div>
           <button className="btn btn-ghost btn-sm" onClick={() => { logout(); nav('/login'); }}>Log out</button>
         </div>
@@ -79,7 +79,7 @@ export function StoreLayout() {
         </div>
         <nav className="store-nav">
           <NavLink to="/shop" end>Shop</NavLink>
-          <NavLink to="/shop/ask">Ask the Mechanic (AI)</NavLink>
+          <NavLink to="/shop/ask">Parts assistant</NavLink>
           <NavLink to="/shop/orders">My Orders</NavLink>
           <NavLink to="/shop/cart" className="cart-link">Cart <span className="cart-count">{count}</span></NavLink>
         </nav>
