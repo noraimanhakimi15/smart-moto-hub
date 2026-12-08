@@ -66,7 +66,7 @@ export default function InvoiceViewPage() {
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: 16 }}>
           <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
             <div className="qr" title="MyInvois validation QR (placeholder)" />
-            <small className="muted" style={{ maxWidth: 220 }}>Demo e-invoice record. This project does not submit invoices to live LHDN.</small>
+            <small className="muted" style={{ maxWidth: 220 }}>Sandbox invoice record. This invoice has not been submitted to LHDN.</small>
           </div>
           <div className="totals" style={{ minWidth: 240 }}>
             <div><span className="muted">Total excl. tax</span><span>{rm(inv.total_incl_tax - inv.tax_amount)}</span></div>

@@ -15,9 +15,9 @@ const GROUP_LABELS = {
   'nlk-adjustable-monoshock-lc135': 'NLK Adjustable Monoshock LC135',
 };
 const PROMO_SLIDES = [
-  { eyebrow: 'RIDER-READY COMBOS', title: 'Build your next setup.', description: 'Give your sprocket, chain and service bundles a bold campaign graphic.', action: 'Explore combo kits', query: 'sprocket', image: '' },
-  { eyebrow: 'JUST DROPPED', title: 'Fresh parts. Fresh ride.', description: 'Showcase new arrivals with your own product photography or launch artwork.', action: 'See new arrivals', query: '', image: '' },
-  { eyebrow: 'SHOP PROMOTION', title: 'Make your next upgrade count.', description: 'Feature a limited-time offer, workshop deal or seasonal promotion here.', action: 'Browse the shop', query: '', image: '' },
+  { eyebrow: 'RIDER-READY COMBOS', title: 'Build your next setup.', description: 'Shop compatible sprocket, chain and service bundles selected for your ride.', action: 'Explore combo kits', query: 'sprocket', image: '' },
+  { eyebrow: 'JUST DROPPED', title: 'Fresh parts. Fresh ride.', description: 'Explore new arrivals and quality upgrades for your next ride.', action: 'See new arrivals', query: '', image: '' },
+  { eyebrow: 'SHOP PROMOTION', title: 'Make your next upgrade count.', description: 'Find dependable parts and service offers to keep your motorcycle running at its best.', action: 'Browse the shop', query: '', image: '' },
 ];
 
 function modelInName(product, models) {
@@ -202,9 +202,9 @@ export default function ShopPage() {
         {displayOptions.map(([name, values]) => <Field key={`${selectedProduct.id}-${name}`} label={name}><div className="product-variation-list">{values.map((value) => <button type="button" className={`product-variation ${optionsForSelection[name] === value ? 'active' : ''}`} key={value} onClick={() => setSelectedOptions((current) => ({ ...(current ?? selectedVariant?.options ?? {}), [name]: value }))}>{value}</button>)}</div></Field>)}
         <Field label={`Quantity${selectedProduct.stock_qty ? ` (up to ${remainingStock(selectedProduct)})` : ''}`}><input aria-label="Product quantity" type="number" min="1" max={remainingStock(selectedProduct)} value={quantity} disabled={remainingStock(selectedProduct) === 0} onChange={(event) => setQuantity(Math.max(1, Math.min(remainingStock(selectedProduct), Number(event.target.value) || 1)))} /></Field>
         <section><h3>Product description</h3><p className="product-detail-description">{selectedProduct.description || 'Product information will be added soon.'}</p></section>
-        <section><h3>Fitment and details</h3><p className="product-detail-description">Fits: {compatibleModels(selectedProduct.id).map((bike) => `${bike.brand} ${bike.model}${bike.year_from ? ` (${bike.year_from}–${bike.year_to ?? 'present'})` : ''}`).join(', ') || selectedVariant?.label || 'Ask staff to confirm compatibility.'}</p><p className="product-detail-description">Stock and fitment shown are demo records. Confirm model year and fitment with shop staff before purchase.</p></section>
-        <section><h3>Delivery and returns</h3><p className="product-detail-description">Courier delivery is RM 10 in this demo. After delivery, eligible online orders can request a return within 7 days. Refunds are simulated and are not sent to a bank.</p></section>
-        <small className="muted">Product code: {selectedProduct.sku}{selectedProduct.catalog_source ? ` · Demo source: ${selectedProduct.catalog_source}` : ''}</small>
+        <section><h3>Fitment and details</h3><p className="product-detail-description">Fits: {compatibleModels(selectedProduct.id).map((bike) => `${bike.brand} ${bike.model}${bike.year_from ? ` (${bike.year_from}–${bike.year_to ?? 'present'})` : ''}`).join(', ') || selectedVariant?.label || 'Ask staff to confirm compatibility.'}</p><p className="product-detail-description">Fitment is based on current catalog information. Confirm your model year and compatibility with shop staff before purchase.</p></section>
+        <section><h3>Delivery and returns</h3><p className="product-detail-description">Courier delivery is RM 10. Payments are currently sandbox-only; no real funds are charged. Eligible online orders can request a return within 7 days.</p></section>
+        <small className="muted">Product code: {selectedProduct.sku}</small>
       </div>}
     </Modal>
   </>;

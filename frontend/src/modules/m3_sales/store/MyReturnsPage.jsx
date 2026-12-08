@@ -54,7 +54,7 @@ export default function MyReturnsPage() {
   };
 
   return <>
-    <PageHeader module="Customer account" title="Returns & refunds" subtitle="Request help with an online order and follow the shop’s decision." />
+    <PageHeader title="Returns & refunds" subtitle="Request help with an online order and follow the shop’s decision." />
     <Card title="Eligible orders">
       {!eligible.length ? <p className="muted">Delivered or completed online orders can be submitted within 7 days.</p> : <Table
         columns={[
@@ -82,7 +82,7 @@ export default function MyReturnsPage() {
     <Modal open={!!selectedOrder} title={selectedOrder ? `Return request · ORD-${selectedOrder.id}` : ''} onClose={() => !busy && setSelectedOrder(null)} footer={<><button className="btn btn-ghost" disabled={busy} onClick={() => setSelectedOrder(null)}>Cancel</button><button className="btn" disabled={busy || !selectedItem || !description.trim()} onClick={submit}>{busy ? 'Submitting…' : 'Submit request'}</button></>}>
       {selectedOrder && <div className="form-grid">
         {error && <p className="booking-error full" role="alert">{error}</p>}
-        <div className="full muted">Requests must be made within 7 days of delivery or completion. This school-project flow records a demo decision; it does not send money.</div>
+        <div className="full muted">Requests must be made within 7 days of delivery or completion. Return decisions are recorded for tracking; refunds are not automatically sent to your bank.</div>
         <div className="full"><Field label="Order item"><select value={itemId} onChange={(event) => { setItemId(event.target.value); setQuantity(1); }}>{requestItems.map((item) => <option key={item.id} value={item.id}>{itemLabel(item)} · bought {item.quantity}</option>)}</select></Field></div>
         <Field label="Quantity"><input type="number" min="1" max={selectedItem?.quantity ?? 1} value={quantity} onChange={(event) => setQuantity(Math.max(1, Math.min(selectedItem?.quantity ?? 1, Number(event.target.value) || 1)))} /></Field>
         <Field label="Reason"><select value={reason} onChange={(event) => setReason(event.target.value)}>{REASONS.map((entry) => <option key={entry}>{entry}</option>)}</select></Field>

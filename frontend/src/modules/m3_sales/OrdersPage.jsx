@@ -36,7 +36,7 @@ export default function OrdersPage() {
 
   return (
     <>
-      <PageHeader module="Module 3" title="Orders" subtitle="POS and online orders in one place" actions={<Link to="/admin/pos" className="btn">+ New POS sale</Link>} />
+      <PageHeader title="Orders" subtitle="POS and online orders in one place" actions={<Link to="/admin/pos" className="btn">+ New POS sale</Link>} />
       <div className="toolbar">
         <select value={type} onChange={(e) => setType(e.target.value)}><option value="">All channels</option><option>POS</option><option>ONLINE</option></select>
         <select value={status} onChange={(e) => setStatus(e.target.value)}><option value="">All statuses</option>{['PENDING', 'PROCESSING', 'READY_FOR_PICKUP', 'SHIPPED', 'DELIVERED', 'COMPLETED', 'CANCELLED'].map((s) => <option key={s} value={s}>{s.replaceAll('_', ' ')}</option>)}</select>

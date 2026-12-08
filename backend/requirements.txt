@@ -4,3 +4,4 @@ python-dotenv
 Flask-SQLAlchemy
 PyMySQL
 Flask-JWT-Extended
+Authlib

@@ -39,7 +39,7 @@ export default function InboxPage() {
   };
 
   return <>
-    <PageHeader module="Your account" title="Inbox" subtitle={`${unreadCount} unread update${unreadCount === 1 ? '' : 's'} · Recent activity for your role`} actions={<button type="button" className="btn btn-ghost" disabled={!unreadCount} onClick={markAll}>Mark all as read</button>} />
+    <PageHeader title="Inbox" subtitle={`${unreadCount} unread update${unreadCount === 1 ? '' : 's'} · Recent activity for your role`} actions={<button type="button" className="btn btn-ghost" disabled={!unreadCount} onClick={markAll}>Mark all as read</button>} />
     {error && <p className="inbox-error" role="alert">{error}</p>}
     {loading ? <p className="muted">Loading your inbox…</p> : !notifications.length ? <section className="inbox-empty"><span aria-hidden="true">✦</span><h2>You’re all caught up</h2><p>Important shop updates will appear here.</p></section> : <div className="inbox-list">
       {notifications.map((item) => <button type="button" key={item.id} className={`inbox-item ${item.read_at ? 'is-read' : 'is-unread'}`} onClick={() => openItem(item)}>

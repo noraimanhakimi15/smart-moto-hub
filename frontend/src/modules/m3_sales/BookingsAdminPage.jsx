@@ -40,7 +40,7 @@ export default function BookingsAdminPage() {
   };
 
   return <>
-    <PageHeader module="Module 3" title="Service bookings" subtitle="Review requests and manage your appointment timetable" />
+    <PageHeader title="Service bookings" subtitle="Review requests and manage your appointment timetable" />
     <section className="card mb">
       <div className="card-head"><div><h2>My service timetable</h2><p className="muted">Confirmed appointments are assigned to the staff member who accepts them.</p></div><div className="booking-week-actions"><button className="btn btn-ghost btn-sm" disabled={weekOffset === 0} onClick={() => setWeekOffset((offset) => Math.max(0, offset - 1))}>Previous</button><button className="btn btn-ghost btn-sm" onClick={() => setWeekOffset((offset) => offset + 1)}>Next week</button></div></div>
       <div className="table-wrap booking-schedule-wrap"><table className="booking-schedule"><thead><tr><th scope="col">Time</th>{dates.map((date) => <th key={dateKey(date)} scope="col" className={date.getUTCDay() === 0 ? 'booking-closed' : ''}>{formatDate(date)}{date.getUTCDay() === 0 && <small>Closed</small>}</th>)}</tr></thead><tbody>{HOURS.map((hour) => <tr key={hour}><th scope="row">{pad(hour)}:00</th>{dates.map((date) => {

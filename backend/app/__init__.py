@@ -5,8 +5,9 @@ from sqlalchemy import text
 
 from .config import configure
 from .extensions import db, jwt
+from .auth_providers import register_oauth_clients
 from . import models  # ensure all ORM tables are registered before create_all()
-from .models import EmissionFactor, FAQ, ReturnRequest
+from .models import EmissionFactor, FAQ, OAuthIdentity, Payment, ReturnRequest
 
 
 def create_app(config_override=None):
@@ -18,6 +19,7 @@ def create_app(config_override=None):
     CORS(app, origins=app.config["CORS_ORIGINS"])
     db.init_app(app)
     jwt.init_app(app)
+    register_oauth_clients(app)
 
     from .m1_users import bp as m1
     from .m2_inventory import bp as m2
@@ -35,7 +37,10 @@ def create_app(config_override=None):
         # ordinary backend restart silently alter the live database schema.
         db.metadata.create_all(
             bind=db.engine,
-            tables=[table for table in db.metadata.sorted_tables if table is not ReturnRequest.__table__],
+            tables=[
+                table for table in db.metadata.sorted_tables
+                if table not in (ReturnRequest.__table__, OAuthIdentity.__table__, Payment.__table__)
+            ],
         )
         if not FAQ.query.first():
             db.session.add_all([

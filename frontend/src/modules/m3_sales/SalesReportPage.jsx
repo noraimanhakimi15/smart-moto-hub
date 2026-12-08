@@ -28,7 +28,7 @@ export default function SalesReportPage() {
 
   return (
     <>
-      <PageHeader module="Module 3" title="Sales Revenue Report" subtitle="Revenue, gross profit and margin from orders × order_items"
+      <PageHeader title="Sales Revenue Report" subtitle="Revenue, gross profit and margin from orders × order_items"
         actions={<>
           <select value={period} onChange={(e) => setPeriod(e.target.value)} style={{ width: 'auto' }}><option value="daily">Daily</option><option value="monthly">Monthly</option></select>
           <button className="btn btn-ghost" onClick={() => window.print()}>Export</button>

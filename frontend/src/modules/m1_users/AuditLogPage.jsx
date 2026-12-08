@@ -12,7 +12,7 @@ export default function AuditLogPage() {
 
   return (
     <>
-      <PageHeader module="Module 1" title="Audit Log" subtitle="Who did what, and when" actions={<button className="btn btn-ghost" onClick={() => window.print()}>Export / Print</button>} />
+      <PageHeader title="Audit Log" subtitle="Who did what, and when" actions={<button className="btn btn-ghost" onClick={() => window.print()}>Export / Print</button>} />
       <div className="toolbar">
         <select value={action} onChange={(e) => setAction(e.target.value)}>
           <option value="">All actions</option>

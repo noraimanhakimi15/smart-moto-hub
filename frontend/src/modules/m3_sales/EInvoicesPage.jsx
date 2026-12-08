@@ -10,11 +10,11 @@ export default function EInvoicesPage() {
   const total = validInvoices.reduce((s, i) => s + i.total_incl_tax, 0);
   return (
     <>
-      <PageHeader module="Module 3" title="e-Invoice Register" subtitle="MyInvois-aligned e-invoices (sandbox — not submitted to LHDN)" actions={<button className="btn btn-ghost" onClick={() => window.print()}>Export</button>} />
+      <PageHeader title="e-Invoice Register" subtitle="MyInvois-aligned e-invoices (sandbox — not submitted to LHDN)" actions={<button className="btn btn-ghost" onClick={() => window.print()}>Export</button>} />
       <div className="grid grid-3 mb">
-        <StatCard label="Valid demo invoices" value={validInvoices.length} tone="accent" />
+        <StatCard label="Valid invoices" value={validInvoices.length} tone="accent" />
         <StatCard label="Total invoiced" value={rm(total)} tone="blue" />
-        <StatCard label="Paper receipts avoided" value={invoices.length} hint="feeds Module 5 green report" tone="green" />
+        <StatCard label="Paper receipts avoided" value={invoices.length} hint="included in sustainability reporting" tone="green" />
       </div>
       <Table
         columns={[

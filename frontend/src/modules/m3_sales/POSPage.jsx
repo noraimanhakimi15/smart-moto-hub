@@ -26,12 +26,19 @@ export default function POSPage() {
   const [pay, setPay] = useState('CASH');
   const [cashGiven, setCashGiven] = useState('');
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
 
   const shown = products.filter((p) => p.is_active && (!cat || p.category_id === Number(cat)) && `${p.name} ${p.sku}`.toLowerCase().includes(q.toLowerCase()));
   const change = pay === 'CASH' && cashGiven ? Number(cashGiven) - total : null;
+  const cashPaymentValid = pay !== 'CASH' || (cashGiven !== '' && Number.isFinite(Number(cashGiven)) && Number(cashGiven) >= total);
 
   const checkout = async () => {
+    if (pay === 'CASH' && !cashPaymentValid) {
+      setError('Cash received must cover the sale total.');
+      return;
+    }
     setBusy(true);
+    setError('');
     try {
       const order = await api.post('/orders', {
         order_type: 'POS', payment_method: pay,
@@ -39,6 +46,8 @@ export default function POSPage() {
       });
       clear();
       nav(`/admin/e-invoices/new?order=${order.id}`);
+    } catch (cause) {
+      setError(cause.message || 'Could not record the payment. Please try again.');
     } finally {
       setBusy(false);
     }
@@ -46,7 +55,7 @@ export default function POSPage() {
 
   return (
     <>
-      <PageHeader module="Module 3" title="Point of Sale" subtitle={`Cashier: ${user.full_name}`} />
+      <PageHeader title="Point of Sale" subtitle={`Cashier: ${user.full_name}`} />
       <div className="pos">
         <div>
           <div className="toolbar">
@@ -72,6 +81,7 @@ export default function POSPage() {
         </div>
 
         <Card title="Current sale" className="cart-panel" actions={items.length > 0 && <button className="link-btn danger" onClick={clear}>Clear</button>}>
+          {error && <p className="booking-error" role="alert">{error}</p>}
           {items.length === 0 && <p className="muted center">Tap a part to add it.</p>}
           {items.map((i) => (
             <div key={i.key} className="cart-line">
@@ -94,12 +104,12 @@ export default function POSPage() {
           </div>
           {pay === 'CASH' && (
             <div className="totals" style={{ paddingTop: 0 }}>
-              <input type="number" placeholder="Cash received (RM)" value={cashGiven} onChange={(e) => setCashGiven(e.target.value)} />
+              <input type="number" min={total.toFixed(2)} step="0.01" placeholder="Cash received (RM)" value={cashGiven} onChange={(e) => setCashGiven(e.target.value)} />
               {change !== null && <div><span className="muted">Change</span><strong style={{ color: change < 0 ? 'var(--red)' : 'var(--green)' }}>{rm(change)}</strong></div>}
             </div>
           )}
-          <button className="btn btn-block" disabled={!items.length || busy || (pay === 'CASH' && (!cashGiven || Number(cashGiven) < total))} onClick={checkout}>
-            {busy ? 'Processing…' : `Charge ${rm(total)} & issue e-invoice`}
+          <button className="btn btn-block" disabled={!items.length || busy || !cashPaymentValid} onClick={checkout}>
+            {busy ? 'Processing…' : `Record payment ${rm(total)} & issue e-invoice`}
           </button>
         </Card>
       </div>

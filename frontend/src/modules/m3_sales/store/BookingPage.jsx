@@ -1,14 +1,15 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { api } from '../../../api/client.js';
+import { api, completeSandboxPayment } from '../../../api/client.js';
 import { useAuth } from '../../../context/auth.js';
-import { useApi } from '../../../hooks/useApi.js';
+import { rm, useApi } from '../../../hooks/useApi.js';
 
 const HOURS = [10, 11, 12, 13, 14, 15, 16, 17];
 const pad = (value) => String(value).padStart(2, '0');
 const localDateKey = (date) => `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
 const slotKey = (date, hour) => `${localDateKey(date)}T${pad(hour)}:00`;
 const formatDay = (date) => new Intl.DateTimeFormat(undefined, { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' }).format(date);
+const PAID_ORDER_STATUSES = new Set(['PAID', 'PROCESSING', 'READY_FOR_PICKUP', 'SHIPPED', 'DELIVERED', 'COMPLETED']);
 const formatKualaLumpur = (value) => {
   const normalized = /(?:Z|[+-]\d{2}:\d{2})$/i.test(value) ? value : `${value.replace(' ', 'T')}+08:00`;
   return new Intl.DateTimeFormat(undefined, { timeZone: 'Asia/Kuala_Lumpur', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(normalized));
@@ -37,7 +38,7 @@ export default function BookingPage() {
     date.setUTCDate(today.getUTCDate() + (weekOffset * 7) + index);
     return date;
   }), [today, weekOffset]);
-  const paidOrders = orders.filter((order) => order.customer_id === user?.id && order.status === 'PAID');
+  const paidOrders = orders.filter((order) => order.customer_id === user?.id && PAID_ORDER_STATUSES.has(order.status));
 
   const change = (key, value) => setForm((current) => ({ ...current, [key]: value }));
   const slotIsPast = (date, hour) => {
@@ -71,20 +72,34 @@ export default function BookingPage() {
     setPaying(true);
     setError('');
     try {
-      const result = await api.post(`/bookings/${saved.id}/simulate-deposit`, {});
+      const result = await completeSandboxPayment('BOOKING_DEPOSIT', saved.id);
       setSaved(result.booking);
-    } catch (err) {
-      setError(err.message || 'Could not record the simulated deposit.');
+    } catch (cause) {
+      setError(cause.message || 'Could not complete the booking deposit payment.');
     } finally {
       setPaying(false);
     }
   };
 
   if (!user) return <section className="card booking-login"><h1>Book a service</h1><p>Sign in as a customer to request an installation or consultation.</p><button className="btn" onClick={() => navigate('/login')}>Sign in</button></section>;
-  if (saved) return <section className="card booking-success"><span className={`badge ${saved.status === 'CONFIRMED' ? 'badge-green' : 'badge-amber'}`}>{saved.status}</span><h1>Booking request received</h1><p>Reference <strong className="mono">BK-{saved.id}</strong>. Your preferred slot is <strong>{formatKualaLumpur(saved.requested_at)}</strong>.</p><p>A staff member must confirm the time. {saved.deposit_amount > 0 ? `Consultation deposit: RM ${Number(saved.deposit_amount).toFixed(2)} (${saved.deposit_status}).` : 'Installation is complimentary because this request is linked to a paid order.'}</p>{saved.deposit_amount > 0 && saved.deposit_status !== 'PAID' && <button className="btn" disabled={paying} onClick={payDeposit}>{paying ? 'Processing…' : 'Pay RM10 deposit (demo)'}</button>}<p className="muted">Demo payment only; no real money is charged. If the shop rejects a paid request, the deposit is marked for refund.</p>{error && <p className="booking-error" role="alert">{error}</p>}<div className="booking-success-actions"><button className="btn btn-ghost" onClick={() => navigate('/shop/bookings')}>View booking history</button><button className="btn btn-ghost" onClick={() => navigate('/shop/orders')}>View my orders</button></div></section>;
+  if (saved) return (
+    <section className="card booking-success">
+      <span className={`badge ${saved.status === 'CONFIRMED' ? 'badge-green' : 'badge-amber'}`}>{saved.status}</span>
+      <h1>Booking request received</h1>
+      <p>Reference <strong className="mono">BK-{saved.id}</strong>. Your preferred slot is <strong>{formatKualaLumpur(saved.requested_at)}</strong>.</p>
+      <p>A staff member must confirm the time. {saved.deposit_amount > 0 ? `Consultation deposit: RM ${Number(saved.deposit_amount).toFixed(2)} (${saved.deposit_status}).` : 'Installation is complimentary because this request is linked to a paid order.'}</p>
+      {saved.status === 'PENDING' && saved.deposit_status === 'DUE' && Number(saved.deposit_amount) > 0 && <button className="btn" disabled={paying} onClick={payDeposit}>{paying ? 'Processing…' : `Pay ${rm(saved.deposit_amount)} deposit`}</button>}
+      {Number(saved.deposit_amount) > 0 && <p className="muted">Sandbox payment only; no real money is charged. If the shop rejects a paid request, the deposit is marked for refund.</p>}
+      {error && <p className="booking-error" role="alert">{error}</p>}
+      <div className="booking-success-actions">
+        <button className="btn btn-ghost" onClick={() => navigate('/shop/bookings')}>View booking history</button>
+        <button className="btn btn-ghost" onClick={() => navigate('/shop/orders')}>View my orders</button>
+      </div>
+    </section>
+  );
 
   return <>
-    <header className="page-header"><div><span className="module-tag">Service booking</span><h1>Book installation or consultation</h1><p className="muted">Choose a preferred time. Staff will confirm the final slot.</p></div></header>
+    <header className="page-header"><div><span className="page-eyebrow">Service booking</span><h1>Book installation or consultation</h1><p className="muted">Choose a preferred time. Staff will confirm the final slot.</p></div></header>
     <form className="booking-layout" onSubmit={submit}>
       <section className="card">
         <div className="card-head"><div><h2>1. Choose a preferred slot</h2><p className="muted">Open Monday–Saturday, 10:00–18:00. Sunday is closed.</p></div><div className="booking-week-actions"><button type="button" className="btn btn-ghost btn-sm" disabled={weekOffset === 0} onClick={() => setWeekOffset((n) => Math.max(0, n - 1))}>Previous</button><button type="button" className="btn btn-ghost btn-sm" onClick={() => setWeekOffset((n) => n + 1)}>Next week</button></div></div>

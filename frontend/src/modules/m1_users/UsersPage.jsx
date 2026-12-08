@@ -37,7 +37,7 @@ export default function UsersPage() {
 
   return (
     <>
-      <PageHeader module="Module 1" title="Users & Roles" subtitle="Manage manager, staff, boss and customer accounts" actions={<button className="btn" onClick={() => setEditing({ ...EMPTY })}>+ Add user</button>} />
+      <PageHeader title="Users & Roles" subtitle="Manage manager, staff, boss and customer accounts" actions={<button className="btn" onClick={() => setEditing({ ...EMPTY })}>+ Add user</button>} />
       <div className="grid grid-4 mb">
         {roles.map((r) => <StatCard key={r.id} label={<span className="cap">{labelRole(r.name)}</span>} value={users.filter((u) => u.role_id === r.id).length} />)}
         <StatCard label="Inactive" value={users.filter((u) => !u.is_active).length} tone="red" />

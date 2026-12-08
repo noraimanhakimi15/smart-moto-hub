@@ -4,17 +4,13 @@ import { Card, Field } from '../../../components/ui.jsx';
 import { rm } from '../../../hooks/useApi.js';
 import { useCart } from '../../../context/cart.js';
 import { useAuth } from '../../../context/auth.js';
-import { api } from '../../../api/client.js';
-
-// MODULE 3 — Cart + checkout. Flask creates a pending order and simulates payment.
-const BANKS = ['Maybank2u', 'CIMB Clicks', 'Bank Islam', 'RHB Now', 'Public Bank', 'BSN'];
+import { api, completeSandboxPayment } from '../../../api/client.js';
 
 export default function CartPage() {
   const { items, setQty, remove, clear, total } = useCart();
   const { user } = useAuth();
   const nav = useNavigate();
   const [step, setStep] = useState('cart'); // cart -> pay -> done
-  const [bank, setBank] = useState('');
   const [delivery, setDelivery] = useState('PICKUP');
   const [address, setAddress] = useState({ line1: '', line2: '', city: '', state: '', postcode: '', phone: user?.phone ?? '' });
   const [orderId, setOrderId] = useState(null);
@@ -33,14 +29,14 @@ export default function CartPage() {
       if (!checkoutOrderId) {
         if (delivery === 'COURIER' && !addressComplete) throw new Error('Complete the delivery address and phone number before paying.');
         const order = await api.post('/orders', {
-          order_type: 'ONLINE', delivery_method: delivery, payment_method: 'FPX',
+          order_type: 'ONLINE', delivery_method: delivery, payment_method: 'FPX_SANDBOX',
           ...(delivery === 'COURIER' ? { shipping_address: shippingAddress, shipping_phone: address.phone.trim() } : {}),
           items: items.map((i) => ({ product_id: i.product.id, quantity: i.quantity, selected_options: i.selected_options })),
         });
         checkoutOrderId = order.id;
         setPendingOrderId(checkoutOrderId);
       }
-      await api.post(`/orders/${checkoutOrderId}/simulate-payment`, { bank });
+      await completeSandboxPayment('ORDER', checkoutOrderId);
       setOrderId(checkoutOrderId);
       setPendingOrderId(null);
       clear();
@@ -71,8 +67,8 @@ export default function CartPage() {
   if (step === 'done') return (
     <Card className="center" title="">
       <div style={{ fontSize: 44 }}>✅</div>
-      <h1>Demo payment complete</h1>
-      <p className="muted">Simulated FPX payment via {bank} is confirmed. Your order is now processing while the seller prepares it. For courier delivery, check My Orders for the tracking number after the seller ships it. No live bank charge or LHDN submission occurred.</p>
+      <h1>Payment simulation complete</h1>
+      <p className="muted">Your FPX sandbox payment is confirmed. No real funds were charged and no LHDN submission occurred. Your order is now processing while the seller prepares it. For courier delivery, check My Orders for the tracking number after the seller ships it.</p>
       <p className="mono">Order ref: ORD-{orderId}</p>
       <div style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
         <Link to="/shop/orders" className="btn">View my orders</Link>
@@ -100,10 +96,7 @@ export default function CartPage() {
         ))}
         {step === 'pay' && (
           <>
-            <p className="muted" style={{ marginTop: 0 }}>Choose a bank to simulate a successful FPX sandbox payment.</p>
-            <div className="pay-methods">
-              {BANKS.map((b) => <button key={b} className={`pay-opt ${bank === b ? 'active' : ''}`} onClick={() => setBank(b)}>{b}</button>)}
-            </div>
+            <p className="muted" style={{ marginTop: 0 }}>Complete the FPX sandbox payment. No bank is contacted and no real funds are charged.</p>
           </>
         )}
       </Card>
@@ -131,7 +124,7 @@ export default function CartPage() {
         {!user && <p className="badge badge-amber">Log in to check out</p>}
         {step === 'cart'
           ? <button className="btn btn-block" disabled={!user || (delivery === 'COURIER' && !addressComplete)} onClick={() => setStep('pay')}>Continue to payment</button>
-          : <><button className="btn btn-block" disabled={!bank || busy} onClick={pay}>{busy ? 'Processing…' : `Simulate FPX payment ${rm(total + shippingFee)}`}</button>
+          : <><button className="btn btn-block" disabled={busy} onClick={pay}>{busy ? 'Processing…' : `Complete FPX sandbox payment ${rm(total + shippingFee)}`}</button>
               <button className="btn btn-ghost btn-block" style={{ marginTop: 8 }} disabled={busy} onClick={backToCart}>Back to cart</button></>}
         {!user && <button className="btn btn-ghost btn-block" style={{ marginTop: 8 }} onClick={() => nav('/login')}>Log in</button>}
       </Card>

@@ -25,7 +25,7 @@ export default function TradeInsPage() {
 
   return (
     <>
-      <PageHeader module="Module 5" title="Trade-in Recycling Log" subtitle="Old metal parts collected for recycling" actions={<button className="btn" onClick={() => setEditing({ ...EMPTY })}>+ Log trade-in</button>} />
+      <PageHeader title="Trade-in Recycling Log" subtitle="Old metal parts collected for recycling" actions={<button className="btn" onClick={() => setEditing({ ...EMPTY })}>+ Log trade-in</button>} />
       <div className="grid grid-4 mb">
         {Object.entries(byMat).map(([k, v]) => <StatCard key={k} label={k} value={`${v.toFixed(1)} kg`} tone="green" />)}
       </div>

@@ -36,7 +36,7 @@ export default function ConsultAdminPage() {
 
   return (
     <>
-      <PageHeader module="Module 4" title="Parts Consultation" subtitle="Manage FAQs and review database-based recommendations" />
+      <PageHeader title="Parts Consultation" subtitle="Manage FAQs and review database-based recommendations" />
       <div className="grid grid-4 mb">
         <StatCard label="Conversations" value={logs.length} tone="blue" />
         <StatCard label="Answered with parts" value={`${logs.length ? Math.round((answered / logs.length) * 100) : 0}%`} tone="green" />

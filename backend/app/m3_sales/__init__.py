@@ -1,13 +1,14 @@
 from decimal import Decimal, InvalidOperation
 from datetime import datetime, time, timedelta, timezone
 import json
+import secrets
 from urllib.parse import urlparse
 
 from flask import Blueprint, current_app, jsonify, request
 from flask_jwt_extended import get_jwt, jwt_required
 
 from ..extensions import db
-from ..models import EInvoice, OrderItem, Product, ReturnRequest, SalesOrder, ServiceBooking, StockMovement, User
+from ..models import EInvoice, OrderItem, Payment, Product, ReturnRequest, SalesOrder, ServiceBooking, StockMovement, User
 from ..utils import current_user_id, notify_roles, notify_user, record_audit, role_required, to_dict
 
 bp = Blueprint("m3_sales", __name__, url_prefix="/api")
@@ -22,6 +23,15 @@ def ping():
 # Windows Python installations do not need an external IANA timezone database.
 _SHOP_TZ = timezone(timedelta(hours=8))
 _BOOKING_START_HOURS = range(10, 18)
+_SANDBOX_BANKS = {
+    "MAYBANK": "Maybank2u",
+    "CIMB": "CIMB Clicks",
+    "PUBLIC_BANK": "Public Bank",
+    "RHB": "RHB",
+    "BANK_ISLAM": "Bank Islam",
+    "BSN": "BSN",
+}
+_PAYMENT_RESULTS = {"SUCCEEDED", "FAILED", "CANCELLED"}
 
 
 @bp.get("/bookings")
@@ -65,7 +75,7 @@ def create_booking():
     except (TypeError, ValueError):
         return jsonify(error="Choose a valid future date and time and bike year"), 400
     order = db.session.get(SalesOrder, order_id) if order_id else None
-    if order_id and (not order or order.customer_id != current_user_id() or order.status not in {"PAID", "PROCESSING", "SHIPPED", "DELIVERED", "COMPLETED"}):
+    if order_id and (not order or order.customer_id != current_user_id() or order.status not in {"PAID", "PROCESSING", "READY_FOR_PICKUP", "SHIPPED", "DELIVERED", "COMPLETED"}):
         return jsonify(error="Choose one of your paid orders for complimentary installation"), 400
     booking = ServiceBooking(
         customer_id=current_user_id(), order_id=order_id,
@@ -85,24 +95,177 @@ def create_booking():
     return jsonify(to_dict(booking)), 201
 
 
-@bp.post("/bookings/<int:booking_id>/simulate-deposit")
+@bp.get("/payments/sandbox/banks")
+def sandbox_payment_banks():
+    return jsonify([{"code": code, "label": label} for code, label in _SANDBOX_BANKS.items()])
+
+
+@bp.post("/payments/sandbox")
 @jwt_required()
-def simulate_booking_deposit(booking_id):
-    booking = ServiceBooking.query.filter_by(id=booking_id, customer_id=current_user_id()).with_for_update().first()
-    if not booking or get_jwt().get("role") != "customer":
-        return jsonify(error="Booking not found"), 404
-    if booking.deposit_amount <= 0:
-        return jsonify(error="This booking does not require a deposit"), 409
-    if booking.deposit_status == "PAID":
-        return jsonify(booking=to_dict(booking), payment="SIMULATED")
-    if booking.status != "PENDING":
-        return jsonify(error="Only pending bookings can be paid"), 409
-    booking.deposit_status = "PAID"
-    record_audit("UPDATE", "service_bookings", booking.id, "Simulated RM10 consultation deposit paid")
-    notify_user(booking.customer_id, "booking", "Consultation deposit recorded", f"The RM{Decimal(str(booking.deposit_amount)):.2f} demo deposit is recorded for booking BK-{booking.id}.", entity_type="booking", entity_id=booking.id, link="/shop/bookings")
-    notify_roles(("staff", "manager"), "booking", "Deposit received", f"Booking BK-{booking.id} has its consultation deposit recorded.", entity_type="booking", entity_id=booking.id, link="/admin/bookings")
+def create_sandbox_payment():
+    if get_jwt().get("role") != "customer":
+        return jsonify(error="Sign in as a customer to start a payment"), 403
+    data = request.get_json(silent=True) or {}
+    target_type = data.get("target_type")
+    bank_code = str(data.get("bank_code") or "").upper()
+    try:
+        target_id = int(data.get("target_id"))
+    except (TypeError, ValueError):
+        return jsonify(error="Choose a valid order or booking"), 400
+    if bank_code not in _SANDBOX_BANKS:
+        return jsonify(error="Choose a supported FPX sandbox bank"), 400
+
+    order = None
+    booking = None
+    if target_type == "ORDER":
+        order = SalesOrder.query.filter_by(id=target_id, customer_id=current_user_id()).with_for_update().first()
+        if not order:
+            return jsonify(error="Order not found"), 404
+        if order.order_type != "ONLINE" or order.status != "PENDING":
+            return jsonify(error="Only pending online orders can be paid"), 409
+        amount = Decimal(str(order.total_amount))
+    elif target_type == "BOOKING_DEPOSIT":
+        booking = ServiceBooking.query.filter_by(id=target_id, customer_id=current_user_id()).with_for_update().first()
+        if not booking:
+            return jsonify(error="Booking not found"), 404
+        if booking.status != "PENDING" or booking.deposit_status != "DUE" or booking.deposit_amount <= 0:
+            return jsonify(error="This booking does not have a payable deposit"), 409
+        amount = Decimal(str(booking.deposit_amount))
+    else:
+        return jsonify(error="Choose an order or booking deposit"), 400
+    if amount <= 0:
+        return jsonify(error="Payment amount must be greater than zero"), 400
+
+    pending_query = Payment.query.filter_by(user_id=current_user_id(), status="PENDING")
+    pending_query = pending_query.filter_by(order_id=target_id) if order else pending_query.filter_by(booking_id=target_id)
+    pending = pending_query.order_by(Payment.id.desc()).with_for_update().first()
+    if pending and pending.bank_code == bank_code:
+        db.session.commit()
+        return jsonify(to_dict(pending))
+    if pending:
+        pending.status = "CANCELLED"
+        pending.failure_reason = "Replaced with a new bank selection"
+        pending.completed_at = datetime.now(_SHOP_TZ).replace(tzinfo=None)
+        record_audit("UPDATE", "payments", pending.id, "Replaced with a different FPX sandbox bank")
+
+    payment = Payment(
+        user_id=current_user_id(),
+        order_id=order.id if order else None,
+        booking_id=booking.id if booking else None,
+        provider="FPX_SANDBOX",
+        bank_code=bank_code,
+        amount=amount,
+        currency="MYR",
+        status="PENDING",
+        gateway_reference=f"SMH-{secrets.token_hex(8).upper()}",
+    )
+    db.session.add(payment)
+    db.session.flush()
+    record_audit("CREATE", "payments", payment.id, f"Started FPX sandbox payment via {bank_code}")
     db.session.commit()
-    return jsonify(booking=to_dict(booking), payment="SIMULATED")
+    return jsonify(to_dict(payment)), 201
+
+
+@bp.get("/payments/<int:payment_id>")
+@jwt_required()
+def get_sandbox_payment(payment_id):
+    if get_jwt().get("role") != "customer":
+        return jsonify(error="Forbidden"), 403
+    payment = Payment.query.filter_by(id=payment_id, user_id=current_user_id()).first()
+    if not payment:
+        return jsonify(error="Payment not found"), 404
+    return jsonify(to_dict(payment))
+
+
+@bp.post("/payments/<int:payment_id>/sandbox-result")
+@jwt_required()
+def complete_sandbox_payment(payment_id):
+    if get_jwt().get("role") != "customer":
+        return jsonify(error="Forbidden"), 403
+    data = request.get_json(silent=True) or {}
+    result = data.get("result")
+    if result not in _PAYMENT_RESULTS:
+        return jsonify(error="Choose a valid sandbox payment result"), 400
+
+    payment = Payment.query.filter_by(id=payment_id, user_id=current_user_id()).with_for_update().first()
+    if not payment:
+        return jsonify(error="Payment not found"), 404
+    if payment.status != "PENDING":
+        if payment.status == result:
+            return jsonify(payment=to_dict(payment))
+        return jsonify(error="This payment attempt has already finished"), 409
+
+    now = datetime.now(_SHOP_TZ).replace(tzinfo=None)
+    if result != "SUCCEEDED":
+        payment.status = result
+        payment.failure_reason = "Sandbox bank declined the authorization" if result == "FAILED" else "Customer cancelled the authorization"
+        payment.completed_at = now
+        record_audit("UPDATE", "payments", payment.id, f"FPX sandbox payment {result.lower()}")
+        db.session.commit()
+        return jsonify(payment=to_dict(payment))
+
+    order = None
+    booking = None
+    failure_reason = None
+    if payment.order_id:
+        order = SalesOrder.query.filter_by(id=payment.order_id, customer_id=payment.user_id).with_for_update().first()
+        if not order or order.order_type != "ONLINE" or order.status != "PENDING":
+            failure_reason = "This order is no longer payable"
+        elif Decimal(str(order.total_amount)) != Decimal(str(payment.amount)):
+            failure_reason = "The order amount changed; start a new payment"
+        else:
+            items = OrderItem.query.filter_by(order_id=order.id).all()
+            quantities = {}
+            for item in items:
+                quantities[item.product_id] = quantities.get(item.product_id, 0) + item.quantity
+            products = []
+            for product_id, quantity in sorted(quantities.items()):
+                product = Product.query.filter_by(id=product_id, is_active=True).with_for_update().first()
+                if not product or product.stock_qty < quantity:
+                    failure_reason = "One or more products no longer have enough stock"
+                    break
+                products.append((product, quantity))
+            if not failure_reason and not products:
+                failure_reason = "This order has no payable items"
+            if not failure_reason:
+                for product, quantity in products:
+                    product.stock_qty -= quantity
+                    db.session.add(StockMovement(
+                        product_id=product.id, user_id=payment.user_id,
+                        movement_type="OUT", quantity=quantity,
+                        reference=f"ORD-{order.id}", note=f"FPX sandbox payment via {payment.bank_code}",
+                    ))
+                order.status = "PROCESSING"
+                _invoice_for(order)
+                record_audit("UPDATE", "orders", order.id, "FPX sandbox payment approved")
+                notify_user(order.customer_id, "sales", "Payment complete · order processing", f"Order ORD-{order.id} is paid and waiting for the shop to prepare it.", entity_type="order", entity_id=order.id, link="/shop/orders")
+                notify_roles(("staff", "manager"), "sales", "Paid web order needs packing", f"ORD-{order.id} is paid and ready to prepare for {order.delivery_method.lower()}.", entity_type="order", entity_id=order.id, link="/admin/orders")
+                notify_roles("boss", "sales", "Online sale recorded", f"ORD-{order.id} recorded a sandbox sale of RM{Decimal(str(order.total_amount)):.2f}.", entity_type="order", entity_id=order.id, link="/admin/sales-report")
+    elif payment.booking_id:
+        booking = ServiceBooking.query.filter_by(id=payment.booking_id, customer_id=payment.user_id).with_for_update().first()
+        if not booking or booking.status != "PENDING" or booking.deposit_status != "DUE":
+            failure_reason = "This booking deposit is no longer payable"
+        elif Decimal(str(booking.deposit_amount)) != Decimal(str(payment.amount)):
+            failure_reason = "The booking deposit changed; start a new payment"
+        else:
+            booking.deposit_status = "PAID"
+            record_audit("UPDATE", "service_bookings", booking.id, f"FPX sandbox deposit paid via {payment.bank_code}")
+            notify_user(booking.customer_id, "booking", "Consultation deposit recorded", f"The RM{Decimal(str(booking.deposit_amount)):.2f} sandbox deposit is recorded for booking BK-{booking.id}.", entity_type="booking", entity_id=booking.id, link="/shop/bookings")
+            notify_roles(("staff", "manager"), "booking", "Deposit received", f"Booking BK-{booking.id} has its consultation deposit recorded.", entity_type="booking", entity_id=booking.id, link="/admin/bookings")
+    else:
+        failure_reason = "Payment has no payable order or booking"
+
+    payment.status = "FAILED" if failure_reason else "SUCCEEDED"
+    payment.failure_reason = failure_reason
+    payment.completed_at = now
+    record_audit("UPDATE", "payments", payment.id, f"FPX sandbox payment {payment.status.lower()}")
+    db.session.commit()
+    response = {"payment": to_dict(payment)}
+    if order:
+        response["order"] = to_dict(order)
+    if booking:
+        response["booking"] = to_dict(booking)
+    return jsonify(response)
 
 
 @bp.put("/bookings/<int:booking_id>/decision")
@@ -304,54 +467,6 @@ def create_order():
         return jsonify(error="The order contains an invalid amount"), 400
 
 
-@bp.post("/orders/<int:order_id>/simulate-payment")
-@jwt_required()
-def simulate_payment(order_id):
-    order = db.session.get(SalesOrder, order_id)
-    role = get_jwt().get("role")
-    if not order:
-        return jsonify(error="Order not found"), 404
-    if role == "customer" and order.customer_id != current_user_id():
-        return jsonify(error="Order not found"), 404
-    if role not in {"customer", "admin", "manager", "staff"}:
-        return jsonify(error="Forbidden"), 403
-    if order.order_type != "ONLINE":
-        return jsonify(error="Only pending online orders can be paid"), 409
-    # Payment callbacks can be retried if the browser loses the first response.
-    # Return success for an already-paid order without deducting stock twice.
-    if order.status in {"PAID", "PROCESSING", "SHIPPED", "DELIVERED", "COMPLETED"}:
-        return jsonify({"order": to_dict(order), "payment": "SIMULATED"})
-    if order.status != "PENDING":
-        return jsonify(error="Only pending online orders can be paid"), 409
-
-    items = OrderItem.query.filter_by(order_id=order.id).all()
-    quantities = {}
-    for item in items:
-        quantities[item.product_id] = quantities.get(item.product_id, 0) + item.quantity
-    products = []
-    for product_id, quantity in quantities.items():
-        product = Product.query.filter_by(id=product_id, is_active=True).with_for_update().first()
-        if not product or product.stock_qty < quantity:
-            db.session.rollback()
-            return jsonify(error="One or more products no longer have enough stock"), 409
-        products.append((product, quantity))
-    for product, quantity in products:
-        product.stock_qty -= quantity
-        db.session.add(StockMovement(
-            product_id=product.id, user_id=current_user_id(),
-            movement_type="OUT", quantity=quantity,
-            reference=f"ORD-{order.id}", note="Simulated FPX sandbox payment",
-        ))
-    order.status = "PROCESSING"
-    _invoice_for(order)
-    record_audit("UPDATE", "orders", order.id, "Simulated FPX sandbox payment approved")
-    notify_user(order.customer_id, "sales", "Payment complete · order processing", f"Order ORD-{order.id} is paid and waiting for the shop to prepare it.", entity_type="order", entity_id=order.id, link="/shop/orders")
-    notify_roles(("staff", "manager"), "sales", "Paid web order needs packing", f"ORD-{order.id} is paid and ready to prepare for {order.delivery_method.lower()}.", entity_type="order", entity_id=order.id, link="/admin/orders")
-    notify_roles("boss", "sales", "Online sale recorded", f"ORD-{order.id} recorded a simulated sale of RM{Decimal(str(order.total_amount)):.2f}.", entity_type="order", entity_id=order.id, link="/admin/sales-report")
-    db.session.commit()
-    return jsonify({"order": to_dict(order), "payment": "SIMULATED"})
-
-
 @bp.post("/orders/<int:order_id>/cancel")
 @jwt_required()
 def cancel_customer_pending_order(order_id):
@@ -363,6 +478,13 @@ def cancel_customer_pending_order(order_id):
     if order.order_type != "ONLINE" or order.status != "PENDING":
         return jsonify(error="Only a pending online checkout can be cancelled"), 409
     order.status = "CANCELLED"
+    now = datetime.now(_SHOP_TZ).replace(tzinfo=None)
+    pending_payments = Payment.query.filter_by(order_id=order.id, status="PENDING").with_for_update().all()
+    for payment in pending_payments:
+        payment.status = "CANCELLED"
+        payment.failure_reason = "Customer cancelled the pending order"
+        payment.completed_at = now
+        record_audit("UPDATE", "payments", payment.id, "FPX sandbox payment cancelled with pending order")
     record_audit("UPDATE", "orders", order.id, "Customer cancelled pending checkout")
     notify_roles(("staff", "manager"), "sales", "Online checkout cancelled", f"Customer cancelled pending order ORD-{order.id}.", entity_type="order", entity_id=order.id, link="/admin/orders")
     db.session.commit()

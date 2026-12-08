@@ -38,13 +38,13 @@ export default function GreenDashboardPage() {
 
   return (
     <>
-      <PageHeader module="Module 5" title="Green Analytics & Finance Insights" subtitle="ESG figures and cash-flow trends for the owner"
+      <PageHeader title="Green Analytics & Finance Insights" subtitle="ESG figures and cash-flow trends for the owner"
         actions={<button className="btn btn-ghost" onClick={() => window.print()}>Export ESG report</button>} />
       <div className="grid grid-4 mb">
         <StatCard label="CO₂e avoided (delivery)" value={`${co2Trips.toFixed(1)} kg`} hint={`${tripsSaved} trip${tripsSaved === 1 ? "" : "s"} saved`} tone="green" />
         <StatCard label="Delivery cost saved" value={rm(deliveryCostSaved)} hint={`${rm(deliveryCostFactor)} / trip assumption`} tone="green" />
         <StatCard label="Metal recycled" value={`${metalKg.toFixed(1)} kg`} hint={`${tradeIns.length} trade-ins`} tone="blue" />
-        <StatCard label="Paper saved" value={`${paperG.toFixed(1)} g`} hint={`${validInvoices.length} valid demo invoices`} tone="accent" />
+        <StatCard label="Paper saved" value={`${paperG.toFixed(1)} g`} hint={`${validInvoices.length} valid sandbox invoices`} tone="accent" />
       </div>
 
       <div className="grid grid-2-1 mb">

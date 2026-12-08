@@ -1,10 +1,11 @@
+import { isValidElement, useState } from 'react';
+
 // Shared UI building blocks. Everyone reuses these so all modules look consistent.
 
-export function PageHeader({ title, subtitle, module, actions }) {
+export function PageHeader({ title, subtitle, actions }) {
   return (
     <div className="page-header">
       <div>
-        {module && <span className="module-tag">{module}</span>}
         <h1>{title}</h1>
         {subtitle && <p className="muted">{subtitle}</p>}
       </div>
@@ -43,23 +44,55 @@ export function Card({ title, children, actions, className = '' }) {
 
 // columns: [{ key, label, render?: (row) => node, align? }]
 export function Table({ columns, rows, empty = 'No records.' }) {
+  const [query, setQuery] = useState('');
+  const normalizedQuery = query.trim().toLowerCase();
+  const filteredRows = normalizedQuery ? rows.filter((row) => {
+    const cellValues = columns.map((column) => column.render ? column.render(row) : row[column.key]);
+    return searchableText([row, ...cellValues]).toLowerCase().includes(normalizedQuery);
+  }) : rows;
+
   return (
-    <div className="table-wrap">
-      <table>
-        <thead>
-          <tr>{columns.map((c) => <th key={c.key} style={{ textAlign: c.align ?? 'left' }}>{c.label}</th>)}</tr>
-        </thead>
-        <tbody>
-          {rows.length === 0 && <tr><td colSpan={columns.length} className="muted center">{empty}</td></tr>}
-          {rows.map((r, i) => (
-            <tr key={r.id ?? i}>
-              {columns.map((c) => <td key={c.key} style={{ textAlign: c.align ?? 'left' }}>{c.render ? c.render(r) : r[c.key]}</td>)}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <>
+      <div className="table-tools">
+        <label className="table-filter">
+          <span className="sr-only">Search table records</span>
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search records..."
+          />
+          {query && <button type="button" className="table-filter-clear" aria-label="Clear search" onClick={() => setQuery('')}>×</button>}
+        </label>
+        <span className="table-result-count" aria-live="polite">
+          {normalizedQuery ? `${filteredRows.length} of ${rows.length} records` : `${rows.length} record${rows.length === 1 ? '' : 's'}`}
+        </span>
+      </div>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>{columns.map((c) => <th key={c.key} style={{ textAlign: c.align ?? 'left' }}>{c.label}</th>)}</tr>
+          </thead>
+          <tbody>
+            {filteredRows.length === 0 && <tr><td colSpan={columns.length} className="muted center">{normalizedQuery ? 'No matching records.' : empty}</td></tr>}
+            {filteredRows.map((r, i) => (
+              <tr key={r.id ?? i}>
+                {columns.map((c) => <td key={c.key} style={{ textAlign: c.align ?? 'left' }}>{c.render ? c.render(r) : r[c.key]}</td>)}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
+}
+
+function searchableText(value) {
+  if (value == null || typeof value === 'boolean' || typeof value === 'function') return '';
+  if (Array.isArray(value)) return value.map(searchableText).join(' ');
+  if (isValidElement(value)) return searchableText(value.props);
+  if (typeof value === 'object') return Object.values(value).map(searchableText).join(' ');
+  return String(value);
 }
 
 export function Modal({ open, title, onClose, children, footer }) {

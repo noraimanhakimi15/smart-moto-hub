@@ -1,6 +1,7 @@
 """Shared models. Each module owner adds their own models in their own
 module folder (or appends here after telling the group)."""
 from .extensions import db
+from sqlalchemy.dialects import mysql
 from sqlalchemy.sql import func
 
 
@@ -19,6 +20,7 @@ class User(db.Model):
     phone = db.Column(db.String(20))
     password_hash = db.Column(db.String(255), nullable=False)
     is_active = db.Column(db.Boolean, nullable=False, default=True)
+    email_verified = db.Column(db.Boolean, nullable=False, default=True, server_default="1")
     created_at = db.Column(db.DateTime, nullable=False, server_default=func.now())
     updated_at = db.Column(
         db.DateTime,
@@ -38,15 +40,28 @@ class User(db.Model):
             "phone": self.phone,
             "role": self.role.name,
             "is_active": self.is_active,
+            "email_verified": self.email_verified,
             "created_at": self.created_at.isoformat(sep=" ", timespec="seconds") if self.created_at else None,
             "updated_at": self.updated_at.isoformat(sep=" ", timespec="seconds") if self.updated_at else None,
         }
 
 
+class OAuthIdentity(db.Model):
+    __tablename__ = "oauth_identities"
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    provider = db.Column(db.String(30), nullable=False)
+    subject = db.Column(db.String(255), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, server_default=func.now())
+
+    __table_args__ = (
+        db.UniqueConstraint("provider", "subject", name="uq_oauth_provider_subject"),
+        db.UniqueConstraint("user_id", "provider", name="uq_oauth_user_provider"),
+    )
+    user = db.relationship("User", backref=db.backref("oauth_identities", cascade="all, delete-orphan"))
+
+
 # Module 2: shared inventory and compatibility tables.
-from sqlalchemy.dialects import mysql
-
-
 class Category(db.Model):
     __tablename__ = "categories"
     id = db.Column(mysql.INTEGER(unsigned=True), primary_key=True)
@@ -165,6 +180,29 @@ class ServiceBooking(db.Model):
     deposit_amount = db.Column(db.Numeric(8, 2), nullable=False, default=0)
     deposit_status = db.Column(db.String(20), nullable=False, default="NOT_REQUIRED")
     created_at = db.Column(db.DateTime, nullable=False, server_default=func.now())
+
+
+class Payment(db.Model):
+    __tablename__ = "payments"
+    id = db.Column(mysql.INTEGER(unsigned=True), primary_key=True)
+    user_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    order_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("orders.id", ondelete="CASCADE"))
+    booking_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("service_bookings.id", ondelete="CASCADE"))
+    provider = db.Column(db.String(30), nullable=False, default="FPX_SANDBOX")
+    bank_code = db.Column(db.String(30), nullable=False)
+    amount = db.Column(db.Numeric(10, 2), nullable=False)
+    currency = db.Column(db.String(3), nullable=False, default="MYR")
+    status = db.Column(mysql.ENUM("PENDING", "SUCCEEDED", "FAILED", "CANCELLED"), nullable=False, default="PENDING")
+    gateway_reference = db.Column(db.String(40), nullable=False, unique=True)
+    failure_reason = db.Column(db.String(255))
+    created_at = db.Column(db.DateTime, nullable=False, server_default=func.now())
+    completed_at = db.Column(db.DateTime)
+
+    __table_args__ = (
+        db.Index("idx_payments_user_created", "user_id", "created_at"),
+        db.Index("idx_payments_order_status", "order_id", "status"),
+        db.Index("idx_payments_booking_status", "booking_id", "status"),
+    )
 
 
 # Module-specific tables. create_all() creates these when absent; it never drops

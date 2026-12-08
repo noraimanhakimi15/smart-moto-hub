@@ -97,7 +97,7 @@ export default function ProductsPage() {
 
   return (
     <>
-      <PageHeader module="Module 2" title="Products" subtitle={canManageCatalog ? 'Maintain parts, pricing, stock levels and motorcycle fitment' : 'Shop-floor catalogue · view prices, availability and motorcycle fitment'}
+      <PageHeader title="Products" subtitle={canManageCatalog ? 'Maintain parts, pricing, stock levels and motorcycle fitment' : 'Shop-floor catalogue · view prices, availability and motorcycle fitment'}
         actions={canManageCatalog && <><button className="btn btn-ghost" onClick={() => setShowCategories(true)}>Categories</button><button className="btn" onClick={() => open(null)}>+ Add part</button></>} />
       <div className="grid grid-4 mb">
         <StatCard label="Active SKUs" value={products.length} />
@@ -142,7 +142,7 @@ export default function ProductsPage() {
             {editing.id && <div className="full muted" style={{ fontSize: 12 }}>Record stock changes from Stock Movements so every adjustment is tracked.</div>}
             <Field label="Re-order level"><input type="number" value={editing.reorder_level} onChange={set('reorder_level', true)} /></Field>
             <div className="full"><Field label="Product image URL (add photos later)"><input value={editing.image_url ?? ''} onChange={set('image_url')} placeholder="https://…" /></Field></div>
-            <Field label="Catalog source (optional)"><input value={editing.catalog_source ?? ''} onChange={set('catalog_source')} placeholder="Demo catalog source" /></Field>
+            <Field label="Catalog source (optional)"><input value={editing.catalog_source ?? ''} onChange={set('catalog_source')} placeholder="e.g. Supplier catalog" /></Field>
             <Field label="Variation group (shared listing key)"><input value={editing.variant_group ?? ''} onChange={set('variant_group')} placeholder="e.g. sprocket-set-428" /></Field>
             <Field label="Variation label (this SKU)"><input value={editing.variant_label ?? ''} onChange={set('variant_label')} placeholder="e.g. LC135 or 0.8 L" /></Field>
             <div className="full"><Field label="Options (JSON, optional)"><textarea rows={4} value={editing.variant_options_text} onChange={set('variant_options_text')} placeholder={'{"Colour":["Black","Red"],"Size":["S","M","L"]}'} /></Field></div>

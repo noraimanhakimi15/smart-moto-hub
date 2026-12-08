@@ -6,6 +6,10 @@ import { CartProvider } from './context/CartContext.jsx';
 import { AdminLayout, StoreLayout } from './components/Layout.jsx';
 
 import LoginPage from './pages/LoginPage.jsx';
+import AuthCallbackPage from './pages/AuthCallbackPage.jsx';
+import VerifyEmailPage from './pages/VerifyEmailPage.jsx';
+import ForgotPasswordPage from './pages/ForgotPasswordPage.jsx';
+import ResetPasswordPage from './pages/ResetPasswordPage.jsx';
 import DashboardPage from './pages/DashboardPage.jsx';
 // Module 1
 import UsersPage from './modules/m1_users/UsersPage.jsx';
@@ -72,6 +76,10 @@ export default function App() {
         <HashRouter>
           <Routes>
             <Route path="/login" element={<LoginPage />} />
+            <Route path="/auth/callback" element={<AuthCallbackPage />} />
+            <Route path="/verify-email" element={<VerifyEmailPage />} />
+            <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+            <Route path="/reset-password" element={<ResetPasswordPage />} />
 
             <Route path="/admin" element={<RequireRole roles={BUSINESS_VIEW}><AdminLayout /></RequireRole>}>
               <Route index element={<DashboardPage />} />

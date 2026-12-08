@@ -31,11 +31,11 @@ export default function ReturnsAdminPage() {
     try {
       const result = await api.post(`/returns/${row.id}/simulate-refund`, {});
       setReturns((current) => current.map((entry) => entry.id === result.return_request.id ? result.return_request : entry));
-    } catch (cause) { setError(cause.message || 'Could not record the demo refund.'); }
+    } catch (cause) { setError(cause.message || 'Could not record the refund.'); }
   };
 
   return <>
-    <PageHeader module="Module 3" title="Returns & refunds" subtitle="Review customer requests and record demo resolutions." />
+    <PageHeader title="Returns & refunds" subtitle="Review customer requests and record return outcomes." />
     {error && <p className="booking-error" role="alert">{error}</p>}
     <div className="toolbar"><select aria-label="Filter return requests" value={filter} onChange={(event) => setFilter(event.target.value)}><option value="">All statuses</option>{['REQUESTED', 'APPROVED', 'REJECTED', 'REFUNDED'].map((status) => <option key={status}>{status}</option>)}</select></div>
     <Table empty="No return requests." columns={[
@@ -47,8 +47,8 @@ export default function ReturnsAdminPage() {
       { key: 'reason', label: 'Reason', render: (row) => <><strong>{row.reason}</strong><small className="muted" style={{ display: 'block', maxWidth: 260 }}>{row.description}</small>{row.evidence_url && <a href={row.evidence_url} target="_blank" rel="noreferrer">View evidence</a>}</> },
       { key: 'refund_amount', label: 'Refund', align: 'right', render: (row) => rm(row.refund_amount) },
       { key: 'status', label: 'Status', render: (row) => <Badge tone={tone(row.status)}>{row.status}</Badge> },
-      { key: 'actions', label: '', align: 'right', render: (row) => row.status === 'REQUESTED' ? <div className="row-actions"><button className="link-btn" onClick={() => decide(row, 'APPROVED')}>Approve</button><button className="link-btn danger" onClick={() => decide(row, 'REJECTED')}>Reject</button></div> : row.status === 'APPROVED' ? <button className="btn btn-sm" onClick={() => refund(row)}>Record demo refund</button> : null },
+      { key: 'actions', label: '', align: 'right', render: (row) => row.status === 'REQUESTED' ? <div className="row-actions"><button className="link-btn" onClick={() => decide(row, 'APPROVED')}>Approve</button><button className="link-btn danger" onClick={() => decide(row, 'REJECTED')}>Reject</button></div> : row.status === 'APPROVED' ? <button className="btn btn-sm" onClick={() => refund(row)}>Record refund</button> : null },
     ]} rows={rows} />
-    <p className="muted">Refund actions are simulation records only. No payment provider or bank transfer is contacted.</p>
+    <p className="muted">Refunds are recorded for tracking only. No payment provider or bank transfer is contacted.</p>
   </>;
 }

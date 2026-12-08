@@ -12,6 +12,7 @@ let mockOrderItems = [...mock.order_items];
 let mockChatHistory = [];
 let mockNotifications = [];
 let mockReturns = [];
+let mockPayments = [];
 
 async function request(method, path, body) {
   const token = sessionStorage.getItem('smh_token');
@@ -63,13 +64,122 @@ const mockMap = {
 };
 
 export const api = {
-  get: (path) => (USE_MOCK ? Promise.resolve(structuredClone(path === '/bookings' ? mockBookings : path === '/orders' ? mockOrders : path === '/order-items' ? mockOrderItems : path === '/returns' ? mockReturns : path === '/chatbot/history' ? mockChatHistory : path === '/notifications' ? mockNotifications : mockMap[path] ?? [])) : request('GET', path)),
+  get: (path) => {
+    if (!USE_MOCK) return request('GET', path);
+    if (path === '/payments/sandbox/banks') return Promise.resolve([
+      { code: 'MAYBANK', label: 'Maybank2u' },
+      { code: 'CIMB', label: 'CIMB Clicks' },
+      { code: 'PUBLIC_BANK', label: 'Public Bank' },
+      { code: 'RHB', label: 'RHB' },
+      { code: 'BANK_ISLAM', label: 'Bank Islam' },
+      { code: 'BSN', label: 'BSN' },
+    ]);
+    const paymentMatch = path.match(/^\/payments\/(\d+)$/);
+    if (paymentMatch) {
+      const customer = JSON.parse(sessionStorage.getItem('smh_user') || 'null');
+      const payment = mockPayments.find((row) => Number(row.id) === Number(paymentMatch[1]) && row.user_id === customer?.id);
+      return payment ? Promise.resolve(structuredClone(payment)) : Promise.reject(new Error('Payment not found.'));
+    }
+    return Promise.resolve(structuredClone(path === '/bookings' ? mockBookings : path === '/orders' ? mockOrders : path === '/order-items' ? mockOrderItems : path === '/returns' ? mockReturns : path === '/chatbot/history' ? mockChatHistory : path === '/notifications' ? mockNotifications : mockMap[path] ?? []));
+  },
   post: (path, body) => {
     if (!USE_MOCK) return request('POST', path, body);
     if (path === '/notifications/read-all') { mockNotifications = mockNotifications.map((row) => ({ ...row, read_at: row.read_at || new Date().toISOString() })); return Promise.resolve({ updated: true }); }
     const notificationRead = path.match(/^\/notifications\/(\d+)\/read$/);
     if (notificationRead) { let updated; mockNotifications = mockNotifications.map((row) => { if (Number(row.id) !== Number(notificationRead[1])) return row; updated = { ...row, read_at: new Date().toISOString() }; return updated; }); return Promise.resolve(structuredClone(updated)); }
+    if (path === '/users/forgot-password') return Promise.resolve({ message: 'If an active account uses that email, a password reset link will be sent shortly.' });
+    if (path === '/users/reset-password') {
+      if (!body?.token || !body?.password) return Promise.reject(new Error('This password reset link is invalid or has expired.'));
+      return Promise.resolve({ message: 'Password updated. You can now sign in.' });
+    }
     if (path === '/batch-orders/suggest') return Promise.resolve([]);
+    if (path === '/payments/sandbox') {
+      const customer = JSON.parse(sessionStorage.getItem('smh_user') || 'null');
+      let target = null;
+      if (body.target_type === 'ORDER') {
+        target = mockOrders.find((row) => Number(row.id) === Number(body.target_id) && row.customer_id === customer?.id && row.order_type === 'ONLINE' && row.status === 'PENDING');
+      } else if (body.target_type === 'BOOKING_DEPOSIT') {
+        target = mockBookings.find((row) => Number(row.id) === Number(body.target_id) && row.customer_id === customer?.id && row.status === 'PENDING' && row.deposit_status === 'DUE');
+      }
+      if (!target) return Promise.reject(new Error('This order or booking is not available for payment.'));
+      if (!['MAYBANK', 'CIMB', 'PUBLIC_BANK', 'RHB', 'BANK_ISLAM', 'BSN'].includes(body.bank_code)) return Promise.reject(new Error('Choose a supported FPX sandbox bank.'));
+      const isOrder = body.target_type === 'ORDER';
+      const pending = mockPayments.find((row) => row.status === 'PENDING' && (isOrder ? row.order_id === target.id : row.booking_id === target.id));
+      if (pending?.bank_code === body.bank_code) return Promise.resolve(structuredClone(pending));
+      if (pending) {
+        pending.status = 'CANCELLED';
+        pending.failure_reason = 'Replaced with a new bank selection';
+        pending.completed_at = new Date().toISOString();
+      }
+      const payment = {
+        id: mockPayments.reduce((nextId, row) => Math.max(nextId, row.id), 0) + 1,
+        user_id: customer.id,
+        order_id: isOrder ? target.id : null,
+        booking_id: isOrder ? null : target.id,
+        provider: 'FPX_SANDBOX',
+        bank_code: body.bank_code,
+        amount: isOrder ? target.total_amount : target.deposit_amount,
+        currency: 'MYR',
+        status: 'PENDING',
+        gateway_reference: `SMH-${globalThis.crypto.randomUUID().replace(/-/g, '').slice(0, 8).toUpperCase()}`,
+        failure_reason: null,
+        created_at: new Date().toISOString(),
+        completed_at: null,
+      };
+      mockPayments = [...mockPayments, payment];
+      return Promise.resolve(structuredClone(payment));
+    }
+    const sandboxResult = path.match(/^\/payments\/(\d+)\/sandbox-result$/);
+    if (sandboxResult) {
+      const customer = JSON.parse(sessionStorage.getItem('smh_user') || 'null');
+      const payment = mockPayments.find((row) => Number(row.id) === Number(sandboxResult[1]) && row.user_id === customer?.id);
+      if (!payment) return Promise.reject(new Error('Payment not found.'));
+      if (!['SUCCEEDED', 'FAILED', 'CANCELLED'].includes(body.result)) return Promise.reject(new Error('Choose a valid sandbox payment result.'));
+      if (payment.status !== 'PENDING') {
+        return payment.status === body.result ? Promise.resolve({ payment: structuredClone(payment) }) : Promise.reject(new Error('This payment attempt has already finished.'));
+      }
+      let failureReason = null;
+      let paidOrder = null;
+      let paidBooking = null;
+      if (body.result === 'SUCCEEDED' && payment.order_id) {
+        const order = mockOrders.find((row) => row.id === payment.order_id && row.customer_id === customer?.id && row.status === 'PENDING');
+        if (!order) failureReason = 'This order is no longer payable';
+        else {
+          const items = mockOrderItems.filter((row) => row.order_id === order.id);
+          const required = new Map();
+          items.forEach((item) => required.set(item.product_id, (required.get(item.product_id) ?? 0) + item.quantity));
+          const products = [...required].map(([id, quantity]) => ({ product: mock.products.find((row) => row.id === id && row.is_active), quantity }));
+          if (!products.length || products.some(({ product, quantity }) => !product || product.stock_qty < quantity)) failureReason = 'One or more products no longer have enough stock';
+          else {
+            products.forEach(({ product, quantity }) => { product.stock_qty -= quantity; });
+            mockOrders = mockOrders.map((row) => {
+              if (row.id !== order.id) return row;
+              paidOrder = { ...row, status: 'PROCESSING' };
+              return paidOrder;
+            });
+          }
+        }
+      } else if (body.result === 'SUCCEEDED' && payment.booking_id) {
+        const booking = mockBookings.find((row) => row.id === payment.booking_id && row.customer_id === customer?.id && row.status === 'PENDING' && row.deposit_status === 'DUE');
+        if (!booking) failureReason = 'This booking deposit is no longer payable';
+        else mockBookings = mockBookings.map((row) => {
+          if (row.id !== booking.id) return row;
+          paidBooking = { ...row, deposit_status: 'PAID' };
+          return paidBooking;
+        });
+      }
+      payment.status = failureReason ? 'FAILED' : body.result;
+      if (failureReason) payment.failure_reason = failureReason;
+      else if (body.result === 'FAILED') payment.failure_reason = 'Sandbox bank declined the authorization';
+      else if (body.result === 'CANCELLED') payment.failure_reason = 'Customer cancelled the authorization';
+      else payment.failure_reason = null;
+      payment.completed_at = new Date().toISOString();
+      return Promise.resolve({
+        payment: structuredClone(payment),
+        ...(paidOrder ? { order: structuredClone(paidOrder) } : {}),
+        ...(paidBooking ? { booking: structuredClone(paidBooking) } : {}),
+      });
+    }
     const newReturn = path.match(/^\/orders\/(\d+)\/returns$/);
     if (newReturn) {
       const order = mockOrders.find((row) => Number(row.id) === Number(newReturn[1]));
@@ -86,7 +196,8 @@ export const api = {
       return Promise.resolve(structuredClone(updated));
     }
     if (path === '/bookings') {
-      const row = { id: Date.now(), status: 'PENDING', staff_id: null, scheduled_at: null, duration_minutes: null, deposit_amount: body.order_id ? 0 : 10, deposit_status: body.order_id ? 'NOT_REQUIRED' : 'DUE', ...body, created_at: new Date().toISOString() };
+      const customer = JSON.parse(sessionStorage.getItem('smh_user') || 'null');
+      const row = { id: Date.now(), customer_id: customer?.id ?? null, status: 'PENDING', staff_id: null, scheduled_at: null, duration_minutes: null, deposit_amount: body.order_id ? 0 : 10, deposit_status: body.order_id ? 'NOT_REQUIRED' : 'DUE', ...body, created_at: new Date().toISOString() };
       mockBookings = [...mockBookings, row];
       return Promise.resolve(structuredClone(row));
     }
@@ -98,21 +209,17 @@ export const api = {
       mockOrderItems = [...mockOrderItems, ...(body.items ?? []).map((item, index) => ({ id: row.id + index, order_id: row.id, product_id: item.product_id, quantity: item.quantity, unit_price: Number(mock.products.find((product) => product.id === item.product_id)?.selling_price ?? 0), unit_cost: Number(mock.products.find((product) => product.id === item.product_id)?.cost_price ?? 0), selected_options: item.selected_options ?? {} }))];
       return Promise.resolve(structuredClone(row));
     }
-    const paymentMatch = path.match(/^\/bookings\/(\d+)\/simulate-deposit$/);
-    if (paymentMatch) {
-      mockBookings = mockBookings.map((row) => Number(row.id) === Number(paymentMatch[1]) ? { ...row, deposit_status: 'PAID' } : row);
-      return Promise.resolve({ booking: structuredClone(mockBookings.find((row) => Number(row.id) === Number(paymentMatch[1]))), payment: 'SIMULATED' });
-    }
-    const orderPayment = path.match(/^\/orders\/(\d+)\/simulate-payment$/);
-    if (orderPayment) {
-      let updated;
-      mockOrders = mockOrders.map((row) => { if (Number(row.id) !== Number(orderPayment[1])) return row; updated = { ...row, status: 'PROCESSING' }; return updated; });
-      return Promise.resolve({ order: structuredClone(updated), payment: 'SIMULATED' });
-    }
     const orderCancel = path.match(/^\/orders\/(\d+)\/cancel$/);
     if (orderCancel) {
       let updated;
       mockOrders = mockOrders.map((row) => { if (Number(row.id) !== Number(orderCancel[1])) return row; updated = { ...row, status: 'CANCELLED' }; return updated; });
+      mockPayments.forEach((payment) => {
+        if (payment.order_id === Number(orderCancel[1]) && payment.status === 'PENDING') {
+          payment.status = 'CANCELLED';
+          payment.failure_reason = 'Customer cancelled the pending order';
+          payment.completed_at = new Date().toISOString();
+        }
+      });
       return Promise.resolve(structuredClone(updated));
     }
     const returnRefund = path.match(/^\/returns\/(\d+)\/simulate-refund$/);
@@ -159,6 +266,19 @@ export const api = {
   },
   del: (path) => (USE_MOCK ? Promise.resolve(null) : request('DELETE', path)),
 };
+
+export async function completeSandboxPayment(targetType, targetId) {
+  const attempt = await api.post('/payments/sandbox', {
+    target_type: targetType,
+    target_id: targetId,
+    bank_code: 'MAYBANK',
+  });
+  const result = await api.post(`/payments/${attempt.id}/sandbox-result`, { result: 'SUCCEEDED' });
+  if (result.payment?.status !== 'SUCCEEDED') {
+    throw new Error(result.payment?.failure_reason || 'The sandbox payment could not be completed.');
+  }
+  return result;
+}
 
 // Module 4: chatbot uses compatibility and FAQ records from Flask.
 export async function askChatbot({ message, history = [] }) {

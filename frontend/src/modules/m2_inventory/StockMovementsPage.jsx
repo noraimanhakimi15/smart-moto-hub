@@ -33,7 +33,7 @@ export default function StockMovementsPage() {
 
   return (
     <>
-      <PageHeader module="Module 2" title="Stock Movements" subtitle="Every IN, OUT and ADJUST is recorded — no more manual counting"
+      <PageHeader title="Stock Movements" subtitle="Every IN, OUT and ADJUST is recorded — no more manual counting"
         actions={<button className="btn" onClick={() => setForm({ product_id: products[0]?.id, movement_type: 'IN', quantity: 1, reference: '', note: '' })}>+ Record movement</button>} />
       <Table
         columns={[

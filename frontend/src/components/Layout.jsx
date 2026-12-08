@@ -19,19 +19,19 @@ function InboxNavLink({ to, className = 'nav-link' }) {
   return <NavLink to={to} className={({ isActive }) => `${className} ${isActive ? 'active' : ''}`}>Inbox{unread > 0 && <span className="inbox-nav-count">{unread > 99 ? '99+' : unread}</span>}</NavLink>;
 }
 
-// Sidebar entries grouped by module. `roles` = who can see it.
+// Sidebar entries grouped by shop function. `roles` = who can see it.
 const NAV = [
   { group: 'Overview', items: [{ to: '/admin', label: 'Dashboard', roles: [ROLE.MANAGER, ROLE.STAFF, ROLE.BOSS], end: true }, { to: '/admin/inbox', label: 'Inbox', roles: [ROLE.MANAGER, ROLE.STAFF, ROLE.BOSS] }] },
-  { group: 'M1 · Users', items: [
+  { group: 'People', items: [
     { to: '/admin/users', label: 'Users & Roles', roles: [ROLE.MANAGER] },
     { to: '/admin/audit-log', label: 'Audit Log', roles: [ROLE.MANAGER, ROLE.BOSS] },
   ] },
-  { group: 'M2 · Inventory', items: [
+  { group: 'Inventory', items: [
     { to: '/admin/products', label: 'Products', roles: [ROLE.MANAGER, ROLE.STAFF] },
     { to: '/admin/stock-movements', label: 'Stock Movements', roles: [ROLE.MANAGER, ROLE.STAFF] },
     { to: '/admin/suppliers', label: 'Suppliers', roles: [ROLE.MANAGER] },
   ] },
-  { group: 'M3 · Sales', items: [
+  { group: 'Sales & service', items: [
     { to: '/admin/pos', label: 'POS', roles: [ROLE.MANAGER, ROLE.STAFF] },
     { to: '/admin/orders', label: 'Orders', roles: [ROLE.MANAGER, ROLE.STAFF] },
       { to: '/admin/returns', label: 'Returns & refunds', roles: [ROLE.MANAGER, ROLE.STAFF] },
@@ -39,8 +39,8 @@ const NAV = [
     { to: '/admin/e-invoices', label: 'e-Invoices', roles: [ROLE.MANAGER, ROLE.STAFF] },
     { to: '/admin/sales-report', label: 'Sales Report', roles: [ROLE.MANAGER, ROLE.BOSS] },
   ] },
-  { group: 'M4 · Parts Consultation', items: [{ to: '/admin/consultation', label: 'Consultation Admin', roles: [ROLE.MANAGER] }] },
-  { group: 'M5 · Green & Finance', items: [
+  { group: 'Parts consultation', items: [{ to: '/admin/consultation', label: 'Consultation Admin', roles: [ROLE.MANAGER] }] },
+  { group: 'Sustainability & finance', items: [
     { to: '/admin/green', label: 'Green Analytics', roles: [ROLE.MANAGER, ROLE.BOSS] },
     { to: '/admin/batching', label: 'Supplier Batching', roles: [ROLE.MANAGER] },
     { to: '/admin/trade-ins', label: 'Trade-in Log', roles: [ROLE.MANAGER, ROLE.STAFF] },
@@ -63,11 +63,11 @@ export function AdminLayout() {
             if (!items.length) return null;
             const groupLabels = {
               Overview: 'Workspace',
-              'M1 · Users': user.role_id === ROLE.BOSS ? 'Governance' : 'People & governance',
-              'M2 · Inventory': user.role_id === ROLE.STAFF ? 'Shop-floor inventory' : 'Catalog & procurement',
-              'M3 · Sales': user.role_id === ROLE.STAFF ? 'Customer service & fulfilment' : user.role_id === ROLE.BOSS ? 'Business performance' : 'Sales & service operations',
-              'M4 · Parts Consultation': 'Parts assistant',
-              'M5 · Green & Finance': user.role_id === ROLE.STAFF ? 'Trade-in desk' : user.role_id === ROLE.BOSS ? 'Impact & sustainability' : 'Purchasing & sustainability',
+              People: user.role_id === ROLE.BOSS ? 'Governance' : 'People & governance',
+              Inventory: user.role_id === ROLE.STAFF ? 'Shop-floor inventory' : 'Catalog & procurement',
+              'Sales & service': user.role_id === ROLE.STAFF ? 'Customer service & fulfilment' : user.role_id === ROLE.BOSS ? 'Business performance' : 'Sales & service operations',
+              'Parts consultation': 'Parts assistant',
+              'Sustainability & finance': user.role_id === ROLE.STAFF ? 'Trade-in desk' : user.role_id === ROLE.BOSS ? 'Impact & sustainability' : 'Purchasing & sustainability',
             };
             return (
               <div key={g.group} className="nav-group">

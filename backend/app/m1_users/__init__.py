@@ -1,13 +1,25 @@
+import json
+import secrets
 import re
 from datetime import datetime, timezone
+from urllib.parse import urlencode
 
-from flask import Blueprint, jsonify, request
+from authlib.integrations.base_client.errors import OAuthError
+from flask import Blueprint, current_app, jsonify, redirect, request
 from flask_jwt_extended import create_access_token, get_jwt_identity, jwt_required
 from sqlalchemy.exc import IntegrityError
 from werkzeug.security import check_password_hash, generate_password_hash
 
+from ..auth_providers import enabled_oauth_providers, oauth, oauth_callback_url
+from ..email_verification import (
+    password_reset_token_matches_user,
+    read_verification_token,
+    read_password_reset_token,
+    send_password_reset_email,
+    send_verification_email,
+)
 from ..extensions import db
-from ..models import AuditLog, Notification, Role, User
+from ..models import AuditLog, Notification, OAuthIdentity, Role, User
 from ..utils import current_user_id, record_audit, role_required, to_dict
 
 bp = Blueprint("m1_users", __name__, url_prefix="/api")
@@ -17,6 +29,119 @@ EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 @bp.get("/users/ping")
 def ping():
     return {"module": "m1_users", "status": "ok"}
+
+
+@bp.get("/auth/providers")
+def auth_providers():
+    return jsonify(providers=enabled_oauth_providers())
+
+
+@bp.get("/auth/<provider>")
+def oauth_start(provider):
+    client = oauth.create_client(provider)
+    if client is None:
+        return jsonify(error="This sign-in provider is not configured."), 503
+    return client.authorize_redirect(oauth_callback_url(provider))
+
+
+@bp.route("/auth/<provider>/callback", methods=["GET", "POST"])
+def oauth_callback(provider):
+    client = oauth.create_client(provider)
+    failure_url = f"{current_app.config['FRONTEND_URL']}/#/login?oauth_error=provider_failed"
+    if client is None:
+        return redirect(failure_url)
+
+    try:
+        token = client.authorize_access_token()
+        profile = token.get("userinfo")
+        if provider == "facebook":
+            profile = client.get(
+                "me",
+                params={"fields": "id,name,email"},
+            ).json()
+        elif not profile:
+            profile = client.userinfo()
+    except OAuthError:
+        current_app.logger.info("OAuth sign-in failed for provider %s", provider)
+        return redirect(failure_url)
+
+    if not isinstance(profile, dict):
+        return redirect(failure_url)
+    subject = profile.get("sub") or profile.get("id")
+    raw_email = profile.get("email") or profile.get("preferred_username")
+    email = raw_email.strip().lower() if isinstance(raw_email, str) else ""
+    if provider in ("google", "apple"):
+        verified_value = profile.get("email_verified")
+        email_verified = verified_value is True or str(verified_value).lower() == "true"
+    else:
+        email_verified = bool(email)
+    if not isinstance(subject, (str, int)) or not EMAIL_RE.match(email) or not email_verified:
+        return redirect(failure_url)
+
+    identity = OAuthIdentity.query.filter_by(provider=provider, subject=str(subject)).first()
+    if identity:
+        user = identity.user
+    else:
+        user = User.query.filter_by(email=email).first()
+        if user is not None:
+            return redirect(
+                f"{current_app.config['FRONTEND_URL']}/#/login"
+                "?oauth_error=account_exists"
+            )
+        role = Role.query.filter_by(name="customer").first()
+        if role is None:
+            return redirect(failure_url)
+        raw_name = profile.get("name")
+        display_name = raw_name.strip() if isinstance(raw_name, str) else ""
+        display_name = display_name or email.split("@", 1)[0]
+        user = User(
+            role_id=role.id,
+            full_name=display_name[:100],
+            email=email,
+            password_hash=generate_password_hash(secrets.token_urlsafe(32)),
+            email_verified=True,
+        )
+        db.session.add(user)
+        db.session.flush()
+        db.session.add(AuditLog(
+            user_id=user.id,
+            action="CREATE",
+            entity="users",
+            entity_id=user.id,
+            detail=f"Customer registered using {provider}",
+        ))
+        db.session.add(OAuthIdentity(
+            user_id=user.id,
+            provider=provider,
+            subject=str(subject),
+        ))
+
+    if not user.is_active:
+        db.session.rollback()
+        return redirect(failure_url)
+    try:
+        db.session.flush()
+        db.session.add(AuditLog(
+            user_id=user.id,
+            action="LOGIN",
+            entity="auth",
+            entity_id=user.id,
+            detail=f"Successful {provider} login",
+        ))
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return redirect(failure_url)
+
+    access_token = create_access_token(
+        identity=str(user.id),
+        additional_claims={"role": user.role.name},
+    )
+    callback_query = urlencode({
+        "access_token": access_token,
+        "user": json.dumps(user.to_dict(), separators=(",", ":")),
+    })
+    return redirect(f"{current_app.config['FRONTEND_URL']}/#/auth/callback?{callback_query}")
 
 
 @bp.post("/users/register")
@@ -37,6 +162,7 @@ def register():
         role_id=role.id, full_name=name, email=email,
         phone=(data.get("phone") or "").strip() or None,
         password_hash=generate_password_hash(password),
+        email_verified=False,
     )
     db.session.add(user)
     try:
@@ -53,7 +179,122 @@ def register():
     except IntegrityError:
         db.session.rollback()
         return jsonify(error="Email is already registered"), 409
-    return jsonify(user.to_dict()), 201
+    try:
+        send_verification_email(user)
+    except RuntimeError:
+        current_app.logger.exception("Could not send the account verification email")
+        return jsonify(
+            error="Account created, but the verification email could not be sent. Check email settings and try resending.",
+            verification_pending=True,
+        ), 503
+    return jsonify(
+        user=user.to_dict(),
+        verification_required=True,
+        message="Check your email for a verification link before signing in.",
+    ), 201
+
+
+@bp.post("/users/verify-email")
+def verify_email():
+    data = request.get_json(silent=True) or {}
+    token = data.get("token")
+    if not isinstance(token, str) or not token:
+        return jsonify(error="A verification token is required"), 400
+    claims = read_verification_token(token)
+    if not isinstance(claims, dict):
+        return jsonify(error="This verification link is invalid or has expired"), 400
+    user = db.session.get(User, claims.get("user_id"))
+    if user is None or user.email != claims.get("email"):
+        return jsonify(error="This verification link is invalid or has expired"), 400
+    if not user.email_verified:
+        user.email_verified = True
+        db.session.add(AuditLog(
+            user_id=user.id,
+            action="VERIFY_EMAIL",
+            entity="users",
+            entity_id=user.id,
+            detail="Customer verified email address",
+        ))
+        db.session.commit()
+    return jsonify(verified=True, message="Email verified. You can now sign in.")
+
+
+@bp.post("/users/resend-verification")
+def resend_verification():
+    if not current_app.config["RESEND_API_KEY"] or not current_app.config["EMAIL_FROM"]:
+        return jsonify(error="Email verification delivery is not configured"), 503
+    data = request.get_json(silent=True) or {}
+    email = (data.get("email") or "").strip().lower()
+    if not EMAIL_RE.match(email):
+        return jsonify(error="Enter a valid email address"), 400
+    user = User.query.filter_by(email=email, email_verified=False, is_active=True).first()
+    if user:
+        try:
+            send_verification_email(user)
+        except RuntimeError:
+            current_app.logger.exception("Could not resend the account verification email")
+            return jsonify(error="Verification email could not be sent. Please try again later."), 502
+    return jsonify(message="If the account needs verification, a link will be sent shortly.")
+
+
+@bp.post("/users/forgot-password")
+def forgot_password():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(error="A JSON object is required"), 400
+    raw_email = data.get("email")
+    email = raw_email.strip().lower() if isinstance(raw_email, str) else ""
+    if not EMAIL_RE.match(email):
+        return jsonify(error="Enter a valid email address"), 400
+
+    user = User.query.filter_by(email=email, is_active=True).first()
+    if user:
+        try:
+            send_password_reset_email(user)
+        except RuntimeError:
+            current_app.logger.exception("Could not send a password reset email")
+    return jsonify(
+        message="If an active account uses that email, a password reset link will be sent shortly."
+    ), 202
+
+
+@bp.post("/users/reset-password")
+def reset_password():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(error="A JSON object is required"), 400
+    token = data.get("token")
+    password = data.get("password")
+    if not isinstance(token, str) or not token:
+        return jsonify(error="A password reset token is required"), 400
+    if not isinstance(password, str) or not 8 <= len(password) <= 128:
+        return jsonify(error="Password must be 8-128 characters"), 400
+
+    claims = read_password_reset_token(token)
+    if not isinstance(claims, dict):
+        return jsonify(error="This password reset link is invalid or has expired"), 400
+    user_id = claims.get("user_id")
+    if not isinstance(user_id, int) or isinstance(user_id, bool):
+        return jsonify(error="This password reset link is invalid or has expired"), 400
+    user = db.session.get(User, user_id)
+    if (
+        user is None
+        or not user.is_active
+        or user.email != claims.get("email")
+        or not password_reset_token_matches_user(claims, user)
+    ):
+        return jsonify(error="This password reset link is invalid or has expired"), 400
+
+    user.password_hash = generate_password_hash(password)
+    db.session.add(AuditLog(
+        user_id=user.id,
+        action="RESET_PASSWORD",
+        entity="users",
+        entity_id=user.id,
+        detail="Password reset through email link",
+    ))
+    db.session.commit()
+    return jsonify(message="Password updated. You can now sign in.")
 
 
 @bp.post("/users/login")
@@ -66,6 +307,11 @@ def login():
         return jsonify(error="Invalid email or password"), 401
     if not user.is_active:
         return jsonify(error="This account is disabled"), 403
+    if not user.email_verified:
+        return jsonify(
+            error="Verify your email before signing in.",
+            code="email_not_verified",
+        ), 403
     token = create_access_token(
         identity=str(user.id), additional_claims={"role": user.role.name}
     )

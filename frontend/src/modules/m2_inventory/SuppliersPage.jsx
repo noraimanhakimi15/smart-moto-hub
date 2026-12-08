@@ -26,7 +26,7 @@ export default function SuppliersPage() {
 
   return (
     <>
-      <PageHeader module="Module 2" title="Suppliers" subtitle="Who supplies what, and how long they take" actions={<button className="btn" onClick={() => setEditing({ ...EMPTY })}>+ Add supplier</button>} />
+      <PageHeader title="Suppliers" subtitle="Who supplies what, and how long they take" actions={<button className="btn" onClick={() => setEditing({ ...EMPTY })}>+ Add supplier</button>} />
       <Table
         columns={[
           { key: 'name', label: 'Supplier', render: (r) => <strong>{r.name}</strong> },
