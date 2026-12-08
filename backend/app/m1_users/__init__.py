@@ -1,4 +1,5 @@
 import re
+from datetime import datetime, timezone
 
 from flask import Blueprint, jsonify, request
 from flask_jwt_extended import create_access_token, get_jwt_identity, jwt_required
@@ -6,7 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from ..extensions import db
-from ..models import AuditLog, Role, User
+from ..models import AuditLog, Notification, Role, User
 from ..utils import current_user_id, record_audit, role_required, to_dict
 
 bp = Blueprint("m1_users", __name__, url_prefix="/api")
@@ -187,3 +188,35 @@ def list_roles():
 def list_audit_logs():
     rows = AuditLog.query.order_by(AuditLog.id.desc()).limit(1000).all()
     return jsonify([to_dict(row) for row in rows])
+
+
+@bp.get("/notifications")
+@jwt_required()
+def list_notifications():
+    rows = Notification.query.filter_by(user_id=current_user_id()).order_by(
+        Notification.created_at.desc(), Notification.id.desc()
+    ).limit(100).all()
+    return jsonify([to_dict(row) for row in rows])
+
+
+@bp.post("/notifications/read-all")
+@jwt_required()
+def read_all_notifications():
+    Notification.query.filter_by(user_id=current_user_id(), read_at=None).update(
+        {Notification.read_at: datetime.now(timezone.utc).replace(tzinfo=None)},
+        synchronize_session=False,
+    )
+    db.session.commit()
+    return jsonify(updated=True)
+
+
+@bp.post("/notifications/<int:notification_id>/read")
+@jwt_required()
+def read_notification(notification_id):
+    row = Notification.query.filter_by(id=notification_id, user_id=current_user_id()).first()
+    if not row:
+        return jsonify(error="Notification not found"), 404
+    if row.read_at is None:
+        row.read_at = datetime.now(timezone.utc).replace(tzinfo=None)
+        db.session.commit()
+    return jsonify(to_dict(row))

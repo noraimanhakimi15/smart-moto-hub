@@ -72,6 +72,14 @@ Online FPX checkout is a clearly labelled payment simulation. e-invoices are
 stored as demo records and are not submitted to live LHDN. Chatbot recommendations
 are restricted to compatible, in-stock database records.
 
+### Returns and refunds (demo)
+
+The customer and staff Returns pages use a simulated request/review/refund flow.
+Before enabling them against an existing database, review and apply
+`database/migrations/007_return_requests.sql` once in DBeaver. Backend startup
+intentionally skips creating this table automatically. Refund records do not
+initiate a bank transfer or payment-provider refund.
+
 ## Verify the project
 
 Backend workflow tests use an isolated in-memory database and do not write to

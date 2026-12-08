@@ -34,7 +34,7 @@ export default function GreenDashboardPage() {
   const forecast = Number(analytics.moving_average_forecast ?? 0);
   const series = [...monthly, ...(monthly.length ? [{ label: 'Forecast', value: forecast, f: true }] : [])];
   const max = Math.max(1, ...series.map((s) => s.value));
-  const online = orders.filter((o) => o.order_type === 'ONLINE' && ['PAID', 'COMPLETED'].includes(o.status)).length;
+  const online = orders.filter((o) => o.order_type === 'ONLINE' && ['PAID', 'PROCESSING', 'READY_FOR_PICKUP', 'SHIPPED', 'DELIVERED', 'COMPLETED'].includes(o.status)).length;
 
   return (
     <>
@@ -63,7 +63,7 @@ export default function GreenDashboardPage() {
           <div className="insight">
             <div className="insight-head"><strong>Finance insight</strong><Badge tone="blue">Calculated from orders</Badge></div>
             <p>{analytics.insight_text || 'Sales insights will appear when the database has order history.'}</p>
-            <p>{online} online orders are recorded. The moving-average forecast uses paid or completed orders stored in the database.</p>
+            <p>{online} online orders are recorded. Revenue includes paid orders while they are processing, shipping, delivered or completed.</p>
             <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
               <button className="btn btn-sm btn-ghost" onClick={() => setInsightOpen(false)}>Dismiss</button>
             </div>

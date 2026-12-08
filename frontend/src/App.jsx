@@ -10,6 +10,7 @@ import DashboardPage from './pages/DashboardPage.jsx';
 // Module 1
 import UsersPage from './modules/m1_users/UsersPage.jsx';
 import AuditLogPage from './modules/m1_users/AuditLogPage.jsx';
+import InboxPage from './modules/m1_users/InboxPage.jsx';
 // Module 2
 import ProductsPage from './modules/m2_inventory/ProductsPage.jsx';
 import StockMovementsPage from './modules/m2_inventory/StockMovementsPage.jsx';
@@ -17,14 +18,18 @@ import SuppliersPage from './modules/m2_inventory/SuppliersPage.jsx';
 // Module 3
 import POSPage from './modules/m3_sales/POSPage.jsx';
 import OrdersPage from './modules/m3_sales/OrdersPage.jsx';
+import ReturnsAdminPage from './modules/m3_sales/ReturnsAdminPage.jsx';
 import EInvoicesPage from './modules/m3_sales/EInvoicesPage.jsx';
 import InvoiceViewPage from './modules/m3_sales/InvoiceViewPage.jsx';
 import SalesReportPage from './modules/m3_sales/SalesReportPage.jsx';
+import BookingsAdminPage from './modules/m3_sales/BookingsAdminPage.jsx';
 import ShopPage from './modules/m3_sales/store/ShopPage.jsx';
 import CartPage from './modules/m3_sales/store/CartPage.jsx';
 import MyOrdersPage from './modules/m3_sales/store/MyOrdersPage.jsx';
+import MyReturnsPage from './modules/m3_sales/store/MyReturnsPage.jsx';
+import BookingPage from './modules/m3_sales/store/BookingPage.jsx';
+import MyBookingsPage from './modules/m3_sales/store/MyBookingsPage.jsx';
 // Module 4
-import ChatbotPage from './modules/m4_chatbot/ChatbotPage.jsx';
 import ConsultAdminPage from './modules/m4_chatbot/ConsultAdminPage.jsx';
 // Module 5
 import GreenDashboardPage from './modules/m5_analytics/GreenDashboardPage.jsx';
@@ -72,11 +77,14 @@ export default function App() {
               <Route index element={<DashboardPage />} />
               <Route path="users" element={<RequireRole roles={MANAGER}><UsersPage /></RequireRole>} />
               <Route path="audit-log" element={<RequireRole roles={BOSS_REPORTS}><AuditLogPage /></RequireRole>} />
+              <Route path="inbox" element={<InboxPage />} />
               <Route path="products" element={<RequireRole roles={STAFF}><ProductsPage /></RequireRole>} />
               <Route path="stock-movements" element={<RequireRole roles={STAFF}><StockMovementsPage /></RequireRole>} />
               <Route path="suppliers" element={<RequireRole roles={MANAGER}><SuppliersPage /></RequireRole>} />
               <Route path="pos" element={<RequireRole roles={STAFF}><POSPage /></RequireRole>} />
               <Route path="orders" element={<RequireRole roles={STAFF}><OrdersPage /></RequireRole>} />
+              <Route path="returns" element={<RequireRole roles={STAFF}><ReturnsAdminPage /></RequireRole>} />
+              <Route path="bookings" element={<RequireRole roles={STAFF}><BookingsAdminPage /></RequireRole>} />
               <Route path="e-invoices" element={<RequireRole roles={STAFF}><EInvoicesPage /></RequireRole>} />
               <Route path="e-invoices/:id" element={<RequireRole roles={STAFF}><InvoiceViewPage /></RequireRole>} />
               <Route path="sales-report" element={<RequireRole roles={BOSS_REPORTS}><SalesReportPage /></RequireRole>} />
@@ -88,9 +96,12 @@ export default function App() {
 
             <Route path="/shop" element={<StoreLayout />}>
               <Route index element={<ShopPage />} />
-              <Route path="ask" element={<ChatbotPage />} />
               <Route path="cart" element={<CartPage />} />
               <Route path="orders" element={<RequireRole roles={[ROLE.CUSTOMER]}><MyOrdersPage /></RequireRole>} />
+              <Route path="returns" element={<RequireRole roles={[ROLE.CUSTOMER]}><MyReturnsPage /></RequireRole>} />
+              <Route path="bookings" element={<RequireRole roles={[ROLE.CUSTOMER]}><MyBookingsPage /></RequireRole>} />
+              <Route path="inbox" element={<RequireRole roles={[ROLE.CUSTOMER]}><InboxPage /></RequireRole>} />
+              <Route path="book" element={<RequireRole roles={[ROLE.CUSTOMER]}><BookingPage /></RequireRole>} />
               <Route path="invoices/:id" element={<RequireRole roles={[ROLE.CUSTOMER]}><InvoiceViewPage /></RequireRole>} />
             </Route>
 

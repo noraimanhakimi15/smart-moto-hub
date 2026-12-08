@@ -2,10 +2,11 @@ import { useState } from 'react';
 import { PageHeader, Table, Badge, Modal, Field, StatCard } from '../../components/ui.jsx';
 import { useApi, rm } from '../../hooks/useApi.js';
 import { api } from '../../api/client.js';
+import { ROLE, useAuth } from '../../context/auth.js';
 
 // MODULE 2 — Inventory & Stock Management (Nor Aiman Hakimi)
 // CRUD on `products` + `product_compatibility`. Report: real-time inventory status & stock value.
-const EMPTY = { sku: '', name: '', description: '', category_id: 1, supplier_id: 1, cost_price: 0, selling_price: 0, stock_qty: 0, reorder_level: 0, is_active: 1, compat: [] };
+const EMPTY = { sku: '', name: '', description: '', category_id: 1, supplier_id: 1, cost_price: 0, selling_price: 0, stock_qty: 0, reorder_level: 0, image_url: '', catalog_source: '', variant_group: '', variant_label: '', variant_options_text: '{}', is_active: 1, compat: [] };
 
 function stockStatus(p) {
   if (p.stock_qty === 0) return { label: 'Out of stock', tone: 'red' };
@@ -14,6 +15,8 @@ function stockStatus(p) {
 }
 
 export default function ProductsPage() {
+  const { user } = useAuth();
+  const canManageCatalog = user?.role_id === ROLE.MANAGER;
   const [products, setProducts] = useApi('/products');
   const [categories, setCategories] = useApi('/categories');
   const [suppliers] = useApi('/suppliers');
@@ -34,9 +37,30 @@ export default function ProductsPage() {
   const stockValue = products.reduce((s, p) => s + p.cost_price * p.stock_qty, 0);
   const retailValue = products.reduce((s, p) => s + p.selling_price * p.stock_qty, 0);
 
-  const open = (p) => setEditing(p ? { ...p, compat: compat.filter((c) => c.product_id === p.id).map((c) => c.motorcycle_model_id) } : { ...EMPTY });
+  const open = (p) => setEditing(p ? { ...p, variant_options_text: JSON.stringify(p.variant_options ?? {}, null, 2), compat: compat.filter((c) => c.product_id === p.id).map((c) => c.motorcycle_model_id) } : { ...EMPTY });
   const save = async () => {
-    const { compat: ids, ...product } = editing;
+    let variant_options;
+    try {
+      variant_options = JSON.parse(editing.variant_options_text || '{}');
+    } catch {
+      alert('Product options must be valid JSON. Example: {"Colour":["Black","Red"]}');
+      return;
+    }
+    if (!variant_options || Array.isArray(variant_options) || typeof variant_options !== 'object'
+      || Object.values(variant_options).some((values) => !Array.isArray(values) || values.some((value) => typeof value !== 'string'))) {
+      alert('Each product option needs a list of text choices. Example: {"Colour":["Black","Red"]}');
+      return;
+    }
+    const ids = editing.compat;
+    const productFields = { ...editing };
+    delete productFields.compat;
+    delete productFields.variant_options_text;
+    const product = {
+      ...productFields,
+      variant_options,
+      variant_group: productFields.variant_group?.trim() || null,
+      variant_label: productFields.variant_label?.trim() || null,
+    };
     const openingStock = product.id ? 0 : Number(product.stock_qty ?? 0);
     if (!product.id) product.stock_qty = 0;
     const saved = product.id ? await api.put(`/products/${product.id}`, product) : await api.post('/products', product);
@@ -73,12 +97,13 @@ export default function ProductsPage() {
 
   return (
     <>
-      <PageHeader module="Module 2" title="Products" subtitle="Parts, prices, stock levels and which bikes they fit"
-        actions={<><button className="btn btn-ghost" onClick={() => setShowCategories(true)}>Categories</button><button className="btn" onClick={() => open(null)}>+ Add part</button></>} />
+      <PageHeader module="Module 2" title="Products" subtitle={canManageCatalog ? 'Maintain parts, pricing, stock levels and motorcycle fitment' : 'Shop-floor catalogue · view prices, availability and motorcycle fitment'}
+        actions={canManageCatalog && <><button className="btn btn-ghost" onClick={() => setShowCategories(true)}>Categories</button><button className="btn" onClick={() => open(null)}>+ Add part</button></>} />
       <div className="grid grid-4 mb">
         <StatCard label="Active SKUs" value={products.length} />
-        <StatCard label="Stock value (cost)" value={rm(stockValue)} tone="blue" />
-        <StatCard label="Retail value" value={rm(retailValue)} tone="accent" />
+        {canManageCatalog
+          ? <><StatCard label="Stock value (cost)" value={rm(stockValue)} tone="blue" /><StatCard label="Retail value" value={rm(retailValue)} tone="accent" /></>
+          : <><StatCard label="In-stock items" value={products.filter((p) => p.stock_qty > 0).length} hint="available to sell" tone="blue" /><StatCard label="Models covered" value={new Set(compat.map((row) => row.motorcycle_model_id)).size} hint="fitment catalogue" tone="accent" /></>}
         <StatCard label="Low / out of stock" value={products.filter((p) => p.stock_qty <= p.reorder_level).length} tone="red" />
       </div>
       <div className="toolbar">
@@ -92,13 +117,13 @@ export default function ProductsPage() {
       <Table
         columns={[
           { key: 'sku', label: 'SKU', render: (r) => <span className="mono">{r.sku}</span> },
-          { key: 'name', label: 'Part', render: (r) => <><strong>{r.name}</strong><div className="muted" style={{ fontSize: 12 }}>{catName(r.category_id)}</div></> },
+          { key: 'name', label: 'Part', render: (r) => <><strong>{r.name}</strong><div className="muted" style={{ fontSize: 12 }}>{catName(r.category_id)}{r.variant_group && ` · ${r.variant_group}`}{r.variant_label && ` · ${r.variant_label}`}</div></> },
           { key: 'fits', label: 'Fits', render: (r) => <span style={{ fontSize: 12.5 }}>{fits(r.id).map((m) => m.model).join(', ') || <span className="muted">—</span>}</span> },
-          { key: 'cost_price', label: 'Cost', align: 'right', render: (r) => rm(r.cost_price) },
+          ...(canManageCatalog ? [{ key: 'cost_price', label: 'Cost', align: 'right', render: (r) => rm(r.cost_price) }] : []),
           { key: 'selling_price', label: 'Price', align: 'right', render: (r) => rm(r.selling_price) },
           { key: 'stock_qty', label: 'Qty / Re-order', align: 'right', render: (r) => <span><strong>{r.stock_qty}</strong> <span className="muted">/ {r.reorder_level}</span></span> },
           { key: 's', label: 'Status', render: (r) => { const s = stockStatus(r); return <Badge tone={s.tone}>{s.label}</Badge>; } },
-          { key: 'a', label: '', align: 'right', render: (r) => <div className="row-actions"><button className="link-btn" onClick={() => open(r)}>Edit</button><button className="link-btn danger" onClick={() => del(r)}>Delete</button></div> },
+          ...(canManageCatalog ? [{ key: 'a', label: '', align: 'right', render: (r) => <div className="row-actions"><button className="link-btn" onClick={() => open(r)}>Edit</button><button className="link-btn danger" onClick={() => del(r)}>Delete</button></div> }] : []),
         ]}
         rows={rows}
       />
@@ -116,6 +141,11 @@ export default function ProductsPage() {
             <Field label="Stock qty"><input type="number" value={editing.stock_qty} disabled={!!editing.id} onChange={set('stock_qty', true)} /></Field>
             {editing.id && <div className="full muted" style={{ fontSize: 12 }}>Record stock changes from Stock Movements so every adjustment is tracked.</div>}
             <Field label="Re-order level"><input type="number" value={editing.reorder_level} onChange={set('reorder_level', true)} /></Field>
+            <div className="full"><Field label="Product image URL (add photos later)"><input value={editing.image_url ?? ''} onChange={set('image_url')} placeholder="https://…" /></Field></div>
+            <Field label="Catalog source (optional)"><input value={editing.catalog_source ?? ''} onChange={set('catalog_source')} placeholder="Demo catalog source" /></Field>
+            <Field label="Variation group (shared listing key)"><input value={editing.variant_group ?? ''} onChange={set('variant_group')} placeholder="e.g. sprocket-set-428" /></Field>
+            <Field label="Variation label (this SKU)"><input value={editing.variant_label ?? ''} onChange={set('variant_label')} placeholder="e.g. LC135 or 0.8 L" /></Field>
+            <div className="full"><Field label="Options (JSON, optional)"><textarea rows={4} value={editing.variant_options_text} onChange={set('variant_options_text')} placeholder={'{"Colour":["Black","Red"],"Size":["S","M","L"]}'} /></Field></div>
             <div className="full"><Field label="Description"><textarea rows={2} value={editing.description} onChange={set('description')} /></Field></div>
             <div className="full">
               <Field label="Compatible motorcycle models (used by the parts assistant)">

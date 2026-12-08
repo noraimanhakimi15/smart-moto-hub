@@ -7,7 +7,7 @@ from flask_jwt_extended import get_jwt, get_jwt_identity, verify_jwt_in_request
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from .extensions import db
-from .models import AuditLog
+from .models import AuditLog, Notification, Role, User
 
 
 def role_required(*roles):
@@ -47,6 +47,25 @@ def record_audit(action, entity, entity_id=None, detail=None):
         entity_id=entity_id,
         detail=(detail or "")[:500] or None,
     ))
+
+
+def notify_user(user_id, category, title, message, *, entity_type=None, entity_id=None, link=None):
+    """Queue a role-aware inbox item in the current database transaction."""
+    if not user_id:
+        return
+    db.session.add(Notification(
+        user_id=user_id, category=category[:24], title=title[:140], message=message[:500],
+        entity_type=(entity_type or None), entity_id=entity_id, link=(link or None),
+    ))
+
+
+def notify_roles(role_names, category, title, message, *, entity_type=None, entity_id=None, link=None, exclude_user_id=None):
+    """Notify every active account in the named roles."""
+    names = [role_names] if isinstance(role_names, str) else list(role_names)
+    recipients = User.query.join(Role).filter(Role.name.in_(names), User.is_active.is_(True)).all()
+    for user in recipients:
+        if user.id != exclude_user_id:
+            notify_user(user.id, category, title, message, entity_type=entity_type, entity_id=entity_id, link=link)
 
 
 def to_dict(row):

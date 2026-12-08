@@ -1,12 +1,14 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { PageHeader, Table, Badge, Modal } from '../../components/ui.jsx';
+import { PageHeader, Table, Badge, Modal, Field } from '../../components/ui.jsx';
 import { StatusBadge } from '../../pages/DashboardPage.jsx';
 import { useApi, rm } from '../../hooks/useApi.js';
 import { api } from '../../api/client.js';
+import { useAuth, ROLE } from '../../context/auth.js';
 
 // MODULE 3 — Orders list (POS + online). Update status / void (CANCELLED) here.
 export default function OrdersPage() {
+  const { user } = useAuth();
   const [orders, setOrders] = useApi('/orders');
   const [items] = useApi('/order-items');
   const [products] = useApi('/products');
@@ -15,12 +17,20 @@ export default function OrdersPage() {
   const [type, setType] = useState('');
   const [status, setStatus] = useState('');
   const [view, setView] = useState(null);
+  const [trackingNumber, setTrackingNumber] = useState('');
 
   const uName = (id) => users.find((u) => u.id === id)?.full_name;
   const rows = orders.filter((o) => (!type || o.order_type === type) && (!status || o.status === status));
-  const setOrderStatus = async (o, s) => {
-    const saved = await api.put(`/orders/${o.id}`, { status: s });
+  const setOrderStatus = async (o, s, tracking_number) => {
+    const saved = await api.put(`/orders/${o.id}`, { status: s, tracking_number });
     setOrders(orders.map((x) => (x.id === saved.id ? saved : x)));
+    setView(saved);
+  };
+  const voidPosSale = async (order) => {
+    const reason = window.prompt(`Reason for voiding POS sale ORD-${order.id}:`);
+    if (!reason?.trim()) return;
+    const saved = await api.post(`/orders/${order.id}/void`, { reason: reason.trim() });
+    setOrders(orders.map((row) => row.id === saved.id ? saved : row));
     setView(saved);
   };
 
@@ -29,7 +39,7 @@ export default function OrdersPage() {
       <PageHeader module="Module 3" title="Orders" subtitle="POS and online orders in one place" actions={<Link to="/admin/pos" className="btn">+ New POS sale</Link>} />
       <div className="toolbar">
         <select value={type} onChange={(e) => setType(e.target.value)}><option value="">All channels</option><option>POS</option><option>ONLINE</option></select>
-        <select value={status} onChange={(e) => setStatus(e.target.value)}><option value="">All statuses</option>{['PENDING', 'PAID', 'COMPLETED', 'CANCELLED'].map((s) => <option key={s}>{s}</option>)}</select>
+        <select value={status} onChange={(e) => setStatus(e.target.value)}><option value="">All statuses</option>{['PENDING', 'PROCESSING', 'READY_FOR_PICKUP', 'SHIPPED', 'DELIVERED', 'COMPLETED', 'CANCELLED'].map((s) => <option key={s} value={s}>{s.replaceAll('_', ' ')}</option>)}</select>
       </div>
       <Table
         columns={[
@@ -38,17 +48,23 @@ export default function OrdersPage() {
           { key: 'order_type', label: 'Channel', render: (r) => <Badge tone={r.order_type === 'POS' ? 'grey' : 'blue'}>{r.order_type}</Badge> },
           { key: 'who', label: 'Customer / Staff', render: (r) => r.customer_id ? uName(r.customer_id) : <span className="muted">Walk-in · {uName(r.staff_id)}</span> },
           { key: 'payment_method', label: 'Payment', render: (r) => <span className="mono">{r.payment_method}</span> },
+          { key: 'delivery_method', label: 'Fulfilment', render: (r) => r.order_type === 'ONLINE' ? <span>{r.delivery_method}{r.tracking_number && <small className="muted" style={{ display: 'block' }}>Tracking: {r.tracking_number}</small>}</span> : 'Shop sale' },
           { key: 'status', label: 'Status', render: (r) => <StatusBadge s={r.status} /> },
           { key: 'total_amount', label: 'Total', align: 'right', render: (r) => <strong>{rm(r.total_amount)}</strong> },
-          { key: 'a', label: '', align: 'right', render: (r) => <button className="link-btn" onClick={() => setView(r)}>View</button> },
+          { key: 'a', label: '', align: 'right', render: (r) => <button className="link-btn" onClick={() => { setView(r); setTrackingNumber(r.tracking_number ?? ''); }}>View</button> },
         ]}
         rows={[...rows].reverse()}
       />
 
       <Modal open={!!view} title={view ? `ORD-${view.id}` : ''} onClose={() => setView(null)}
         footer={view && <>
-          {view.status === 'PAID' && <button className="btn btn-ghost" onClick={() => setOrderStatus(view, 'COMPLETED')}>Mark completed</button>}
-          {view.status !== 'CANCELLED' && <button className="btn btn-danger" onClick={() => setOrderStatus(view, 'CANCELLED')}>Void order</button>}
+          {view.order_type === 'ONLINE' && view.delivery_method === 'COURIER' && view.status === 'PROCESSING' && <button className="btn" disabled={!trackingNumber.trim()} onClick={() => setOrderStatus(view, 'SHIPPED', trackingNumber.trim())}>Mark shipped</button>}
+          {view.status === 'SHIPPED' && <button className="btn btn-green" onClick={() => setOrderStatus(view, 'DELIVERED')}>Mark delivered</button>}
+          {view.order_type === 'ONLINE' && view.delivery_method === 'PICKUP' && view.status === 'PROCESSING' && <button className="btn btn-green" onClick={() => setOrderStatus(view, 'READY_FOR_PICKUP')}>Mark ready for pickup</button>}
+          {view.order_type === 'ONLINE' && view.delivery_method === 'PICKUP' && view.status === 'READY_FOR_PICKUP' && <button className="btn btn-ghost" onClick={() => setOrderStatus(view, 'COMPLETED')}>Confirm customer pickup</button>}
+          {view.order_type === 'ONLINE' && view.delivery_method === 'COURIER' && view.status === 'DELIVERED' && <button className="btn btn-ghost" onClick={() => setOrderStatus(view, 'COMPLETED')}>Complete order</button>}
+          {['PENDING', 'PAID', 'PROCESSING'].includes(view.status) && <button className="btn btn-danger" onClick={() => setOrderStatus(view, 'CANCELLED')}>Cancel order</button>}
+          {user?.role_id === ROLE.MANAGER && view.order_type === 'POS' && view.status === 'COMPLETED' && <button className="btn btn-danger" onClick={() => voidPosSale(view)}>Void POS sale</button>}
           {invoices.find((i) => i.order_id === view.id)
             ? <Link className="btn" to={`/admin/e-invoices/${invoices.find((i) => i.order_id === view.id).id}`}>View e-invoice</Link>
             : ['PAID', 'COMPLETED'].includes(view.status) && <Link className="btn" to={`/admin/e-invoices/new?order=${view.id}`}>Issue e-invoice</Link>}
@@ -56,6 +72,7 @@ export default function OrdersPage() {
         {view && (
           <>
             <p className="muted" style={{ marginTop: 0 }}>{view.created_at} · {view.order_type} · {view.payment_method} · <StatusBadge s={view.status} /></p>
+            {view.order_type === 'ONLINE' && <section className="order-shipping-details"><h3>{view.delivery_method === 'COURIER' ? 'Delivery details' : 'Shop pick-up'}</h3>{view.delivery_method === 'COURIER' ? <><p><strong>Ship to:</strong> {view.shipping_address || 'Address not recorded'}</p><p><strong>Contact:</strong> {view.shipping_phone || '—'}</p>{view.status === 'PROCESSING' && <Field label="Courier tracking number"><input value={trackingNumber} onChange={(event) => setTrackingNumber(event.target.value)} placeholder="Enter the tracking number before marking shipped" /></Field>}{view.tracking_number && <p><strong>Tracking:</strong> {view.tracking_number}</p>}{view.shipped_at && <p><strong>Shipped:</strong> {view.shipped_at}</p>}</> : <p>{view.status === 'READY_FOR_PICKUP' ? 'Packed and waiting for the customer to collect it.' : 'Customer will collect the order from the shop.'}</p>}</section>}
             <Table
               columns={[
                 { key: 'p', label: 'Part', render: (r) => products.find((p) => p.id === r.product_id)?.name },

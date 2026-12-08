@@ -67,11 +67,12 @@ def suggest_batches():
 @bp.get("/analytics/summary")
 @role_required("manager", "boss")
 def analytics_summary():
+    recognized_statuses = ["PAID", "PROCESSING", "READY_FOR_PICKUP", "SHIPPED", "DELIVERED", "COMPLETED"]
     orders = SalesOrder.query.filter(
-        SalesOrder.status.in_(["PAID", "COMPLETED"])
+        SalesOrder.status.in_(recognized_statuses)
     ).order_by(SalesOrder.created_at).all()
     items = OrderItem.query.join(SalesOrder).filter(
-        SalesOrder.status.in_(["PAID", "COMPLETED"])
+        SalesOrder.status.in_(recognized_statuses)
     ).all()
     revenue_by_month = defaultdict(Decimal)
     for order in orders:
@@ -119,7 +120,7 @@ def dashboard_summary():
     orders = SalesOrder.query.order_by(SalesOrder.id.desc()).limit(5).all()
     month_orders = SalesOrder.query.filter(
         SalesOrder.created_at >= start_of_month,
-        SalesOrder.status.in_(["PAID", "COMPLETED"]),
+        SalesOrder.status.in_(["PAID", "PROCESSING", "READY_FOR_PICKUP", "SHIPPED", "DELIVERED", "COMPLETED"]),
     ).all()
     revenue = sum((Decimal(str(order.total_amount)) for order in month_orders), Decimal("0"))
     low_stock = Product.query.filter(

@@ -1,85 +1,83 @@
-import { useState, useRef, useEffect } from 'react';
-import { Card, Field, Badge } from '../../components/ui.jsx';
-import { useApi, rm } from '../../hooks/useApi.js';
-import { askChatbot } from '../../api/client.js';
-import { useCart } from '../../context/cart.js';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import { Badge } from '../../components/ui.jsx';
+import { api, askChatbot } from '../../api/client.js';
+import { useAuth } from '../../context/auth.js';
+import { rm } from '../../hooks/useApi.js';
 
-// MODULE 4 — customer parts consultation using database compatibility and FAQ rules.
+const SUGGESTIONS = ['Which sprocket set fits a Y15ZR?', 'Do you have brake pads?', 'Recommend engine oil', 'What are your opening hours?'];
+
 export default function ChatbotPage() {
-  const [models] = useApi('/motorcycle-models');
-  const { add } = useCart();
-  const [model, setModel] = useState('');
-  const [budget, setBudget] = useState('');
+  const location = useLocation();
+  const { user } = useAuth();
+  const [open, setOpen] = useState(false);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
-  const [msgs, setMsgs] = useState([{ from: 'bot', text: 'Hi! I\'m the X-One parts assistant. Pick your motorcycle on the left, then tell me what you need.' }]);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [history, setHistory] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState('');
+  const [messages, setMessages] = useState([{ from: 'bot', text: 'Hi! Ask me about a motorcycle part, fitment, stock or shop information. You can ask in your own words.' }]);
   const end = useRef(null);
-  useEffect(() => { end.current?.scrollIntoView({ behavior: 'smooth' }); }, [msgs]);
+  useEffect(() => { end.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
+  useEffect(() => {
+    if (new URLSearchParams(location.search).has('product')) setOpen(false);
+  }, [location.search]);
 
-  const send = async (text) => {
-    if (!text.trim()) return;
-    setMsgs((m) => [...m, { from: 'me', text }]);
-    setInput('');
-    setBusy(true);
-    try {
-      const res = await askChatbot({ motorcycle_model_id: model || null, budget, message: text });
-      setMsgs((m) => [...m, { from: 'bot', text: res.reply, products: res.products, provider: res.provider }]);
-    } catch (error) {
-      setMsgs((m) => [...m, { from: 'bot', text: error.message || 'The consultation service is unavailable. Please try again.' }]);
-    } finally {
-      setBusy(false);
-    }
+  const showHistory = async () => {
+    const next = !historyOpen;
+    setHistoryOpen(next);
+    if (!next || !user) return;
+    setHistoryLoading(true);
+    setHistoryError('');
+    try { setHistory(await api.get('/chatbot/history')); }
+    catch (error) { setHistoryError(error.message || 'Could not load chat history.'); }
+    finally { setHistoryLoading(false); }
   };
 
-  return (
-    <div className="chat">
-      <Card title="Your bike">
-        <div style={{ display: 'grid', gap: 12 }}>
-          <Field label="Motorcycle model">
-            <select value={model} onChange={(e) => setModel(e.target.value)}>
-              <option value="">Select…</option>
-              {models.map((m) => <option key={m.id} value={m.id}>{m.brand} {m.model}</option>)}
-            </select>
-          </Field>
-          <Field label="Budget (RM, optional)"><input type="number" value={budget} onChange={(e) => setBudget(e.target.value)} placeholder="e.g. 150" /></Field>
-          <div>
-            <span className="muted" style={{ fontSize: 12 }}>Try asking</span>
-            <div style={{ display: 'grid', gap: 6, marginTop: 6 }}>
-              {['Sprocket set yang sesuai?', 'Need new brake pads', 'Recommend engine oil', 'Opening hours?'].map((s) => (
-                <button key={s} className="pay-opt" style={{ textAlign: 'left' }} onClick={() => send(s)}>{s}</button>
-              ))}
-            </div>
-          </div>
-        </div>
-      </Card>
+  const send = async (text) => {
+    const question = text.trim();
+    if (!question || busy) return;
+    setMessages((current) => [...current, { from: 'me', text: question }]);
+    setInput('');
+    setHistoryOpen(false);
+    setBusy(true);
+    try {
+      const recentHistory = messages.slice(-10).map((message) => ({
+        role: message.from === 'bot' ? 'assistant' : 'user',
+        content: message.text,
+      }));
+      const response = await askChatbot({ message: question, history: recentHistory });
+      setMessages((current) => [...current, { from: 'bot', text: response.reply, products: response.products ?? [], provider: response.provider }]);
+    } catch (error) {
+      setMessages((current) => [...current, { from: 'bot', text: error.message || 'I could not reach the parts assistant. Please try again.' }]);
+    } finally { setBusy(false); }
+  };
 
-      <div className="chat-window">
-        <div className="chat-msgs">
-          {msgs.map((m, i) => (
-            <div key={i} className={`msg ${m.from}`}>
-              {m.text}
-              {m.provider && <small className="muted" style={{ display: 'block', marginTop: 6 }}>Source: {m.provider}</small>}
-              {m.products?.length > 0 && (
-                <div className="rec">
-                  {m.products.map((p) => (
-                    <div key={p.id} className="rec-item">
-                      <div><strong style={{ fontSize: 13 }}>{p.name}</strong><div className="muted" style={{ fontSize: 12 }}>{rm(p.selling_price)} · <Badge tone="green">{p.stock_qty} in stock</Badge></div></div>
-                      <button className="btn btn-sm" onClick={() => add(p)}>Add</button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          ))}
-          {busy && <div className="msg bot muted">Checking compatible parts…</div>}
+  return <>
+    <button className={`chat-launcher ${open ? 'is-open' : ''}`} onClick={() => setOpen((value) => !value)} aria-label={open ? 'Close parts assistant' : 'Open parts assistant'} aria-expanded={open}>
+      <span aria-hidden="true">{open ? '×' : '✦'}</span>{!open && <span>Ask X-One</span>}
+    </button>
+    {open && <section className="chat-widget" aria-label="X-One parts assistant">
+      <header className="chat-widget-head"><div><strong>X-One Parts Assistant</strong><small>Parts, fitment and shop help</small></div><div className="chat-widget-actions">{user && <button type="button" onClick={showHistory}>{historyOpen ? 'Chat' : 'History'}</button>}<button type="button" aria-label="Close chat" onClick={() => setOpen(false)}>×</button></div></header>
+      {historyOpen ? <div className="chat-history-panel">
+        {historyLoading && <p className="muted">Loading your history…</p>}
+        {historyError && <p className="booking-error">{historyError}</p>}
+        {!historyLoading && !historyError && !history.length && <p className="muted">No saved chats yet. Your questions will appear here while signed in.</p>}
+        {history.map((entry) => <article className="chat-history-entry" key={entry.id}><small>{entry.created_at}</small><p><strong>You:</strong> {entry.question}</p><p><strong>Assistant:</strong> {entry.response_text || 'Previous response is unavailable.'}</p></article>)}
+      </div> : <>
+        <div className="chat-widget-messages">
+          {messages.map((message, index) => <div key={index} className={`msg ${message.from}`}>{message.text}
+            {message.products?.length > 0 && <div className="rec">{message.products.map((product) => <div key={product.id} className="rec-item"><div><strong>{product.name}</strong><small className="muted" style={{ display: 'block' }}>{rm(product.selling_price)} · <Badge tone="green">{product.stock_qty} in stock</Badge></small></div><Link className="btn btn-sm" to={`/shop?product=${product.id}`} onClick={() => setOpen(false)}>View part</Link></div>)}</div>}
+            {message.provider && <small className="chat-source">Source: {message.provider}</small>}
+          </div>)}
+          {busy && <div className="msg bot muted">Checking the shop details and writing a reply…</div>}
           <div ref={end} />
         </div>
-        <form className="chat-input" onSubmit={(e) => { e.preventDefault(); send(input); }}>
-          <input value={input} onChange={(e) => setInput(e.target.value)} placeholder="Ask in English or BM…" />
-          <button className="btn" disabled={busy}>Send</button>
-        </form>
-        <div className="ai-note">Recommendations use X-One's verified compatibility and stock records. Ask staff to confirm fitment before purchase.</div>
-      </div>
-    </div>
-  );
+        <div className="chat-suggestions"><span>Try asking</span>{SUGGESTIONS.map((suggestion) => <button key={suggestion} type="button" onClick={() => send(suggestion)} disabled={busy}>{suggestion}</button>)}</div>
+        <form className="chat-widget-form" onSubmit={(event) => { event.preventDefault(); send(input); }}><input aria-label="Ask the parts assistant" value={input} onChange={(event) => setInput(event.target.value)} placeholder="Ask anything about parts or the shop…" /><button className="btn" disabled={busy || !input.trim()}>Send</button></form>
+        <small className="chat-widget-note">Fitment is based on the shop catalogue. Confirm important compatibility with staff.</small>
+      </>}
+    </section>}
+  </>;
 }

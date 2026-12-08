@@ -6,7 +6,7 @@ from sqlalchemy import text
 from .config import configure
 from .extensions import db, jwt
 from . import models  # ensure all ORM tables are registered before create_all()
-from .models import EmissionFactor, FAQ
+from .models import EmissionFactor, FAQ, ReturnRequest
 
 
 def create_app(config_override=None):
@@ -31,7 +31,12 @@ def create_app(config_override=None):
     # Creates module-specific tables if they are missing. This is additive and
     # does not alter or drop the existing shared tables.
     with app.app_context():
-        db.create_all()
+        # Return requests have a reviewed, versioned migration. Do not let an
+        # ordinary backend restart silently alter the live database schema.
+        db.metadata.create_all(
+            bind=db.engine,
+            tables=[table for table in db.metadata.sorted_tables if table is not ReturnRequest.__table__],
+        )
         if not FAQ.query.first():
             db.session.add_all([
                 FAQ(question="Do you install parts?", answer="Yes, installation is available at the shop. Labour charges depend on the part."),

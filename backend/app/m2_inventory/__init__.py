@@ -5,7 +5,7 @@ from ..models import (
     Category, MotorcycleModel, Product, ProductCompatibility,
     StockMovement, Supplier,
 )
-from ..utils import current_user_id, record_audit, register_crud, role_required, to_dict
+from ..utils import current_user_id, notify_roles, record_audit, register_crud, role_required, to_dict
 
 bp = Blueprint("m2_inventory", __name__, url_prefix="/api")
 
@@ -15,9 +15,9 @@ def ping():
     return {"module": "m2_inventory", "status": "ok"}
 
 
-register_crud(bp, Category, "/categories", public_read=True)
+register_crud(bp, Category, "/categories", public_read=True, write_roles=("manager",), delete_roles=("manager",))
 register_crud(bp, Supplier, "/suppliers", read_roles=("manager", "staff", "boss"), write_roles=("manager",), delete_roles=("manager",))
-register_crud(bp, Product, "/products", public_read=True)
+register_crud(bp, Product, "/products", public_read=True, write_roles=("manager",), delete_roles=("manager",))
 register_crud(bp, MotorcycleModel, "/motorcycle-models", public_read=True)
 
 
@@ -29,7 +29,7 @@ def list_compatibility():
 
 
 @bp.put("/product-compatibility/<int:product_id>")
-@role_required("manager", "staff")
+@role_required("manager")
 def replace_compatibility(product_id):
     if not db.session.get(Product, product_id):
         return jsonify(error="Product not found"), 404
@@ -111,6 +111,8 @@ def create_stock_movement():
     try:
         db.session.flush()
         record_audit("CREATE", "stock_movements", row.id, f"{movement_type} stock for product #{product_id}")
+        if product.stock_qty <= product.reorder_level:
+            notify_roles(("manager", "boss"), "inventory", "Stock is running low", f"{product.name} now has {product.stock_qty} unit(s), at or below its reorder level of {product.reorder_level}.", entity_type="product", entity_id=product.id, link="/admin/products")
         db.session.commit()
     except Exception:
         db.session.rollback()

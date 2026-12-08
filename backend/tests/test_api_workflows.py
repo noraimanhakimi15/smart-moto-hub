@@ -1,5 +1,6 @@
 """Route-level workflow checks against an isolated in-memory SQLite database."""
 import unittest
+from datetime import datetime, timedelta, timezone
 
 from flask_jwt_extended import create_access_token
 from sqlalchemy.dialects.mysql import ENUM
@@ -9,8 +10,8 @@ from werkzeug.security import generate_password_hash
 from app import create_app
 from app.extensions import db
 from app.models import (
-    AuditLog, BatchOrder, Category, EInvoice, EmissionFactor, FAQ,
-    MotorcycleModel, Product, ProductCompatibility, Role, SalesOrder,
+    AuditLog, BatchOrder, Category, EInvoice, EmissionFactor, FAQ, Notification,
+    MotorcycleModel, OrderItem, Product, ProductCompatibility, Role, SalesOrder,
     Supplier, TradeIn, User,
 )
 
@@ -133,16 +134,25 @@ class ApiWorkflowTests(unittest.TestCase):
         order_id = created.get_json()["id"]
         self.assertEqual(db.session.get(Product, 1).stock_qty, 8)
 
-        cancelled = self.client.put(f"/api/orders/{order_id}", headers=headers, json={"status": "CANCELLED"})
+        forbidden = self.client.post(f"/api/orders/{order_id}/void", headers=headers, json={"reason": "Entered incorrectly"})
+        self.assertEqual(forbidden.status_code, 403, forbidden.get_json())
+        manager_headers = self.headers(1, "manager")
+        missing_reason = self.client.post(f"/api/orders/{order_id}/void", headers=manager_headers, json={})
+        self.assertEqual(missing_reason.status_code, 400, missing_reason.get_json())
+        cancelled = self.client.post(f"/api/orders/{order_id}/void", headers=manager_headers, json={"reason": "Entered incorrectly"})
         self.assertEqual(cancelled.status_code, 200, cancelled.get_json())
         self.assertEqual(db.session.get(Product, 1).stock_qty, 10)
         invoice = EInvoice.query.filter_by(order_id=order_id).first()
         self.assertTrue(invoice.status.startswith("VOID"))
+        second_void = self.client.post(f"/api/orders/{order_id}/void", headers=manager_headers, json={"reason": "Duplicate attempt"})
+        self.assertEqual(second_void.status_code, 409, second_void.get_json())
 
     def test_online_checkout_is_pending_until_simulation_then_scopes_customer_data(self):
         customer_headers = self.headers(3, "customer")
         created = self.client.post("/api/orders", headers=customer_headers, json={
             "order_type": "ONLINE", "delivery_method": "COURIER",
+            "shipping_address": "12 Test Road, Melaka, 75000",
+            "shipping_phone": "0123456789",
             "items": [{"product_id": 1, "quantity": 2}],
         })
         self.assertEqual(created.status_code, 201, created.get_json())
@@ -156,6 +166,14 @@ class ApiWorkflowTests(unittest.TestCase):
         self.assertEqual(paid.get_json()["payment"], "SIMULATED")
         self.assertEqual(db.session.get(Product, 1).stock_qty, 8)
         self.assertEqual(EInvoice.query.filter_by(order_id=order_id).count(), 1)
+        no_tracking = self.client.put(f"/api/orders/{order_id}", headers=self.headers(2, "staff"), json={"status": "SHIPPED"})
+        self.assertEqual(no_tracking.status_code, 400, no_tracking.get_json())
+        shipped = self.client.put(f"/api/orders/{order_id}", headers=self.headers(2, "staff"), json={"status": "SHIPPED", "tracking_number": "TRACK-123"})
+        self.assertEqual(shipped.status_code, 200, shipped.get_json())
+        self.assertEqual(shipped.get_json()["tracking_number"], "TRACK-123")
+        analytics = self.client.get("/api/analytics/summary", headers=self.headers(1, "manager"))
+        self.assertEqual(analytics.status_code, 200, analytics.get_json())
+        self.assertEqual(analytics.get_json()["revenue"], 50.0)
         retried = self.client.post(f"/api/orders/{order_id}/simulate-payment", headers=customer_headers, json={})
         self.assertEqual(retried.status_code, 200, retried.get_json())
         self.assertEqual(db.session.get(Product, 1).stock_qty, 8)
@@ -176,6 +194,91 @@ class ApiWorkflowTests(unittest.TestCase):
         other_headers = self.headers(other.get_json()["id"], "customer")
         self.assertEqual(self.client.get("/api/orders", headers=other_headers).get_json(), [])
         self.assertEqual(self.client.post(f"/api/orders/{order_id}/simulate-payment", headers=other_headers, json={}).status_code, 404)
+
+    def test_inbox_is_private_per_user(self):
+        db.session.add_all([
+            Notification(user_id=2, category="booking", title="Staff update", message="For staff only"),
+            Notification(user_id=3, category="sales", title="Customer update", message="For customer only"),
+        ])
+        db.session.commit()
+        staff_headers = self.headers(2, "staff")
+        customer_headers = self.headers(3, "customer")
+        staff_rows = self.client.get("/api/notifications", headers=staff_headers).get_json()
+        customer_rows = self.client.get("/api/notifications", headers=customer_headers).get_json()
+        self.assertEqual([row["title"] for row in staff_rows], ["Staff update"])
+        self.assertEqual([row["title"] for row in customer_rows], ["Customer update"])
+        self.assertEqual(self.client.post(f"/api/notifications/{staff_rows[0]['id']}/read", headers=customer_headers).status_code, 404)
+
+    def test_customer_return_request_and_simulated_refund(self):
+        customer_headers = self.headers(3, "customer")
+        staff_headers = self.headers(2, "staff")
+        created = self.client.post("/api/orders", headers=customer_headers, json={
+            "order_type": "ONLINE", "delivery_method": "PICKUP",
+            "items": [{"product_id": 1, "quantity": 2}],
+        })
+        self.assertEqual(created.status_code, 201, created.get_json())
+        order_id = created.get_json()["id"]
+        self.assertEqual(self.client.post(f"/api/orders/{order_id}/simulate-payment", headers=customer_headers, json={}).status_code, 200)
+        completed = self.client.put(f"/api/orders/{order_id}", headers=staff_headers, json={"status": "COMPLETED"})
+        self.assertEqual(completed.status_code, 200, completed.get_json())
+        item = OrderItem.query.filter_by(order_id=order_id).first()
+        request_body = {
+            "order_item_id": item.id, "quantity": 2, "reason": "Wrong item or variation",
+            "description": "The received item does not match the selected option.",
+        }
+        invalid_evidence = self.client.post(f"/api/orders/{order_id}/returns", headers=customer_headers, json={**request_body, "evidence_url": "javascript:alert(1)"})
+        self.assertEqual(invalid_evidence.status_code, 400, invalid_evidence.get_json())
+        requested = self.client.post(f"/api/orders/{order_id}/returns", headers=customer_headers, json=request_body)
+        self.assertEqual(requested.status_code, 201, requested.get_json())
+        return_id = requested.get_json()["id"]
+        duplicate = self.client.post(f"/api/orders/{order_id}/returns", headers=customer_headers, json=request_body)
+        self.assertEqual(duplicate.status_code, 409, duplicate.get_json())
+
+        approved = self.client.put(f"/api/returns/{return_id}/decision", headers=staff_headers, json={"status": "APPROVED", "staff_note": "Please bring the item to the shop."})
+        self.assertEqual(approved.status_code, 200, approved.get_json())
+        self.assertEqual(approved.get_json()["refund_amount"], 40.0)
+        refund = self.client.post(f"/api/returns/{return_id}/simulate-refund", headers=staff_headers, json={})
+        self.assertEqual(refund.status_code, 200, refund.get_json())
+        self.assertEqual(refund.get_json()["return_request"]["status"], "REFUNDED")
+        self.assertEqual(refund.get_json()["refund"], "SIMULATED")
+        self.assertEqual(self.client.get("/api/returns", headers=customer_headers).get_json()[0]["id"], return_id)
+
+    def test_booking_acceptance_assigns_foreman_and_prevents_overlap(self):
+        shop_tz = timezone(timedelta(hours=8))
+        requested = datetime.now(shop_tz).replace(second=0, microsecond=0) + timedelta(days=1)
+        if requested.weekday() == 6:
+            requested += timedelta(days=1)
+        requested = requested.replace(hour=10, minute=0)
+        customer_headers = self.headers(3, "customer")
+        staff_headers = self.headers(2, "staff")
+        payload = {
+            "customer_name": "Test Customer", "phone": "0123456789", "bike_model": "Honda RS150R",
+            "service_type": "Brake pad installation", "description": "Install front brake pads",
+            "requested_at": requested.isoformat(),
+        }
+        first = self.client.post("/api/bookings", headers=customer_headers, json=payload)
+        self.assertEqual(first.status_code, 201, first.get_json())
+        first_id = first.get_json()["id"]
+        paid = self.client.post(f"/api/bookings/{first_id}/simulate-deposit", headers=customer_headers, json={})
+        self.assertEqual(paid.status_code, 200, paid.get_json())
+        confirmed = self.client.put(f"/api/bookings/{first_id}/decision", headers=staff_headers, json={
+            "status": "CONFIRMED", "scheduled_at": requested.isoformat(), "duration_minutes": 60,
+        })
+        self.assertEqual(confirmed.status_code, 200, confirmed.get_json())
+        self.assertEqual(confirmed.get_json()["staff_id"], 2)
+
+        second = self.client.post("/api/bookings", headers=customer_headers, json=payload)
+        self.assertEqual(second.status_code, 201, second.get_json())
+        second_id = second.get_json()["id"]
+        self.client.post(f"/api/bookings/{second_id}/simulate-deposit", headers=customer_headers, json={})
+        overlap = self.client.put(f"/api/bookings/{second_id}/decision", headers=staff_headers, json={
+            "status": "CONFIRMED", "scheduled_at": requested.isoformat(), "duration_minutes": 60,
+        })
+        self.assertEqual(overlap.status_code, 409, overlap.get_json())
+
+        rows = self.client.get("/api/bookings", headers=staff_headers).get_json()
+        self.assertEqual(rows[0]["id"], first_id)
+        self.assertGreaterEqual(len(self.client.get("/api/notifications", headers=customer_headers).get_json()), 3)
 
     def test_chatbot_uses_faq_and_compatible_database_records(self):
         faq = self.client.post("/api/chatbot/ask", json={"message": "What are opening hours?"})

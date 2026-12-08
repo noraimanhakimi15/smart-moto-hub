@@ -25,6 +25,7 @@ export default function MyOrdersPage() {
           { key: 'created_at', label: 'Date' },
           { key: 'payment_method', label: 'Payment' },
           { key: 'status', label: 'Status', render: (r) => <StatusBadge s={r.status} /> },
+          { key: 'delivery', label: 'Delivery / tracking', render: (r) => r.delivery_method === 'COURIER' ? <><span>{r.shipping_address}</span>{r.tracking_number && <strong style={{ display: 'block' }}>Tracking: {r.tracking_number}</strong>}</> : r.order_type === 'ONLINE' ? 'Shop pick-up' : '—' },
           { key: 'total_amount', label: 'Total', align: 'right', render: (r) => rm(r.total_amount) },
           { key: 'inv', label: 'e-Invoice', align: 'right', render: (r) => { const i = invoices.find((x) => x.order_id === r.id); return i ? <Link className="link-btn" to={`/shop/invoices/${i.id}`}>{i.invoice_no}</Link> : <span className="muted">—</span>; } },
           { key: 'actions', label: '', align: 'right', render: (r) => r.status === 'PENDING' ? <button className="link-btn danger" onClick={() => cancelPending(r)}>Cancel pending</button> : null },

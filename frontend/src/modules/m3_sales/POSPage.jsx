@@ -35,7 +35,7 @@ export default function POSPage() {
     try {
       const order = await api.post('/orders', {
         order_type: 'POS', payment_method: pay,
-        items: items.map((i) => ({ product_id: i.product.id, quantity: i.quantity })),
+        items: items.map((i) => ({ product_id: i.product.id, quantity: i.quantity, selected_options: i.selected_options })),
       });
       clear();
       nav(`/admin/e-invoices/new?order=${order.id}`);
@@ -74,12 +74,12 @@ export default function POSPage() {
         <Card title="Current sale" className="cart-panel" actions={items.length > 0 && <button className="link-btn danger" onClick={clear}>Clear</button>}>
           {items.length === 0 && <p className="muted center">Tap a part to add it.</p>}
           {items.map((i) => (
-            <div key={i.product.id} className="cart-line">
-              <div><strong>{i.product.name}</strong><div className="muted">{rm(i.product.selling_price)}</div></div>
+            <div key={i.key} className="cart-line">
+              <div><strong>{i.product.name}</strong><div className="muted">{Object.entries(i.selected_options ?? {}).map(([key, value]) => `${key}: ${value}`).join(' · ') || 'Standard option'}</div><div className="muted">{rm(i.product.selling_price)}</div></div>
               <div className="qty">
-                <button onClick={() => (i.quantity === 1 ? remove(i.product.id) : setQty(i.product.id, i.quantity - 1))}>−</button>
+                <button onClick={() => (i.quantity === 1 ? remove(i.key) : setQty(i.key, i.quantity - 1))}>−</button>
                 <span>{i.quantity}</span>
-                <button onClick={() => setQty(i.product.id, i.quantity + 1)}>+</button>
+                <button onClick={() => setQty(i.key, i.quantity + 1)}>+</button>
               </div>
               <strong>{rm(i.product.selling_price * i.quantity)}</strong>
             </div>

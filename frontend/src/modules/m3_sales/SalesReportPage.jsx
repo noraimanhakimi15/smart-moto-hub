@@ -9,7 +9,7 @@ export default function SalesReportPage() {
   const [products] = useApi('/products');
   const [period, setPeriod] = useState('daily');
 
-  const valid = orders.filter((o) => ['PAID', 'COMPLETED'].includes(o.status));
+  const valid = orders.filter((o) => ['PAID', 'PROCESSING', 'READY_FOR_PICKUP', 'SHIPPED', 'DELIVERED', 'COMPLETED'].includes(o.status));
   const validIds = new Set(valid.map((o) => o.id));
   const lines = items.filter((i) => validIds.has(i.order_id));
   const revenue = valid.reduce((s, order) => s + Number(order.total_amount), 0);

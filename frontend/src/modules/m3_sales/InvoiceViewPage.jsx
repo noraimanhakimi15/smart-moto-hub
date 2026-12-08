@@ -59,7 +59,7 @@ export default function InvoiceViewPage() {
           <thead><tr><th>Description</th><th style={{ textAlign: 'right' }}>Qty</th><th style={{ textAlign: 'right' }}>Unit price</th><th style={{ textAlign: 'right' }}>Amount</th></tr></thead>
           <tbody>
             {lines.map((l) => (
-              <tr key={l.id}><td>{products.find((p) => p.id === l.product_id)?.name}</td><td style={{ textAlign: 'right' }}>{l.quantity}</td><td style={{ textAlign: 'right' }}>{rm(l.unit_price)}</td><td style={{ textAlign: 'right' }}>{rm(l.unit_price * l.quantity)}</td></tr>
+              <tr key={l.id}><td>{products.find((p) => p.id === l.product_id)?.name}{Object.keys(l.selected_options ?? {}).length > 0 && <div className="muted">{Object.entries(l.selected_options).map(([key, value]) => `${key}: ${value}`).join(' · ')}</div>}</td><td style={{ textAlign: 'right' }}>{l.quantity}</td><td style={{ textAlign: 'right' }}>{rm(l.unit_price)}</td><td style={{ textAlign: 'right' }}>{rm(l.unit_price * l.quantity)}</td></tr>
             ))}
           </tbody>
         </table>

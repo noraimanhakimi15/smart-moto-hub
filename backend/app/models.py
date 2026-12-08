@@ -79,6 +79,10 @@ class Product(db.Model):
     stock_qty = db.Column(db.Integer, nullable=False, default=0)
     reorder_level = db.Column(db.Integer, nullable=False, default=5)
     image_url = db.Column(db.String(255))
+    catalog_source = db.Column(db.String(80))
+    variant_options = db.Column(db.JSON, nullable=False, default=dict)
+    variant_group = db.Column(db.String(80), index=True)
+    variant_label = db.Column(db.String(100))
     is_active = db.Column(db.Boolean, nullable=False, default=True)
     created_at = db.Column(db.DateTime, nullable=False, server_default=func.now())
     updated_at = db.Column(db.DateTime, nullable=False, server_default=func.now(), onupdate=func.now())
@@ -118,8 +122,14 @@ class SalesOrder(db.Model):
     customer_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("users.id", ondelete="SET NULL"))
     staff_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("users.id", ondelete="SET NULL"))
     order_type = db.Column(mysql.ENUM("POS", "ONLINE"), nullable=False)
-    status = db.Column(mysql.ENUM("PENDING", "PAID", "COMPLETED", "CANCELLED"), nullable=False, default="PENDING")
+    status = db.Column(mysql.ENUM("PENDING", "PAID", "PROCESSING", "READY_FOR_PICKUP", "SHIPPED", "DELIVERED", "COMPLETED", "CANCELLED"), nullable=False, default="PENDING")
     payment_method = db.Column(db.String(30))
+    delivery_method = db.Column(db.String(20), nullable=False, default="PICKUP")
+    shipping_address = db.Column(db.Text)
+    shipping_phone = db.Column(db.String(20))
+    tracking_number = db.Column(db.String(100))
+    shipped_at = db.Column(db.DateTime)
+    delivered_at = db.Column(db.DateTime)
     total_amount = db.Column(db.Numeric(10, 2), nullable=False, default=0)
     created_at = db.Column(db.DateTime, nullable=False, server_default=func.now())
 
@@ -132,6 +142,29 @@ class OrderItem(db.Model):
     quantity = db.Column(db.Integer, nullable=False)
     unit_price = db.Column(db.Numeric(10, 2), nullable=False)
     unit_cost = db.Column(db.Numeric(10, 2), nullable=False, default=0)
+    selected_options = db.Column(db.JSON, nullable=False, default=dict)
+
+
+class ServiceBooking(db.Model):
+    __tablename__ = "service_bookings"
+    id = db.Column(mysql.INTEGER(unsigned=True), primary_key=True)
+    customer_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    staff_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("users.id", ondelete="SET NULL"))
+    order_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("orders.id", ondelete="SET NULL"))
+    customer_name = db.Column(db.String(100), nullable=False)
+    phone = db.Column(db.String(20), nullable=False)
+    bike_model = db.Column(db.String(100), nullable=False)
+    bike_year = db.Column(mysql.SMALLINT(unsigned=True))
+    registration_no = db.Column(db.String(20))
+    service_type = db.Column(db.String(80), nullable=False)
+    description = db.Column(db.String(1000), nullable=False)
+    requested_at = db.Column(db.DateTime, nullable=False)
+    scheduled_at = db.Column(db.DateTime)
+    duration_minutes = db.Column(db.Integer)
+    status = db.Column(mysql.ENUM("PENDING", "CONFIRMED", "REJECTED", "CANCELLED", "COMPLETED"), nullable=False, default="PENDING")
+    deposit_amount = db.Column(db.Numeric(8, 2), nullable=False, default=0)
+    deposit_status = db.Column(db.String(20), nullable=False, default="NOT_REQUIRED")
+    created_at = db.Column(db.DateTime, nullable=False, server_default=func.now())
 
 
 # Module-specific tables. create_all() creates these when absent; it never drops
@@ -145,6 +178,39 @@ class AuditLog(db.Model):
     entity_id = db.Column(mysql.INTEGER(unsigned=True))
     detail = db.Column(db.String(500))
     created_at = db.Column(db.DateTime, nullable=False, server_default=func.now())
+
+
+class Notification(db.Model):
+    __tablename__ = "notifications"
+    id = db.Column(mysql.INTEGER(unsigned=True), primary_key=True)
+    user_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    category = db.Column(db.String(24), nullable=False)
+    title = db.Column(db.String(140), nullable=False)
+    message = db.Column(db.String(500), nullable=False)
+    entity_type = db.Column(db.String(40))
+    entity_id = db.Column(mysql.INTEGER(unsigned=True))
+    link = db.Column(db.String(255))
+    read_at = db.Column(db.DateTime)
+    created_at = db.Column(db.DateTime, nullable=False, server_default=func.now())
+
+
+class ReturnRequest(db.Model):
+    __tablename__ = "return_requests"
+    id = db.Column(mysql.INTEGER(unsigned=True), primary_key=True)
+    order_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("orders.id", ondelete="CASCADE"), nullable=False)
+    order_item_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("order_items.id", ondelete="CASCADE"), nullable=False)
+    customer_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    reviewed_by = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("users.id", ondelete="SET NULL"))
+    quantity = db.Column(mysql.INTEGER(unsigned=True), nullable=False)
+    reason = db.Column(db.String(80), nullable=False)
+    description = db.Column(db.String(1000), nullable=False)
+    evidence_url = db.Column(db.String(500))
+    status = db.Column(mysql.ENUM("REQUESTED", "APPROVED", "REJECTED", "REFUNDED"), nullable=False, default="REQUESTED")
+    refund_amount = db.Column(db.Numeric(10, 2), nullable=False, default=0)
+    staff_note = db.Column(db.String(500))
+    created_at = db.Column(db.DateTime, nullable=False, server_default=func.now())
+    reviewed_at = db.Column(db.DateTime)
+    refunded_at = db.Column(db.DateTime)
 
 
 class EInvoice(db.Model):
@@ -176,6 +242,7 @@ class ChatLog(db.Model):
     user_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("users.id", ondelete="SET NULL"))
     motorcycle_model_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("motorcycle_models.id", ondelete="SET NULL"))
     question = db.Column(db.String(1000), nullable=False)
+    response_text = db.Column(db.Text)
     recommended_product_ids = db.Column(db.JSON, nullable=False, default=list)
     flagged_wrong = db.Column(db.Boolean, nullable=False, default=False)
     created_at = db.Column(db.DateTime, nullable=False, server_default=func.now())

@@ -1,0 +1,23 @@
+import { Link } from 'react-router-dom';
+import { Badge, Card, Table } from '../../../components/ui.jsx';
+import { useApi } from '../../../hooks/useApi.js';
+
+const formatDate = (value) => value ? new Intl.DateTimeFormat(undefined, { timeZone: 'Asia/Kuala_Lumpur', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(/(?:Z|[+-]\d{2}:\d{2})$/i.test(value) ? value : `${value.replace(' ', 'T')}+08:00`)) : '—';
+const tone = (status) => ({ PENDING: 'amber', CONFIRMED: 'green', REJECTED: 'red', CANCELLED: 'grey', COMPLETED: 'blue' })[status] ?? 'grey';
+
+export default function MyBookingsPage() {
+  const [bookings, , loading] = useApi('/bookings');
+  return <>
+    <header className="page-header"><div><span className="module-tag">Customer account</span><h1>My bookings</h1><p className="muted">Track your booking requests and confirmed service times.</p></div><Link className="btn" to="/shop/book">Book a service</Link></header>
+    <Card title="Booking history">
+      {loading ? <p className="muted">Loading your bookings…</p> : <Table empty="You haven’t made a booking yet." columns={[
+        { key: 'id', label: 'Reference', render: (row) => <span className="mono">BK-{row.id}</span> },
+        { key: 'requested_at', label: 'Preferred time', render: (row) => formatDate(row.requested_at) },
+        { key: 'scheduled_at', label: 'Confirmed time', render: (row) => row.scheduled_at ? <strong>{formatDate(row.scheduled_at)}</strong> : <span className="muted">Awaiting staff</span> },
+        { key: 'service_type', label: 'Service', render: (row) => <>{row.service_type}<small className="muted" style={{ display: 'block' }}>{row.bike_model}{row.bike_year ? ` · ${row.bike_year}` : ''}</small></> },
+        { key: 'deposit_status', label: 'Deposit', render: (row) => Number(row.deposit_amount) > 0 ? `RM ${Number(row.deposit_amount).toFixed(2)} · ${row.deposit_status}` : 'Free installation' },
+        { key: 'status', label: 'Status', render: (row) => <Badge tone={tone(row.status)}>{row.status}</Badge> },
+      ]} rows={[...bookings].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))} />}
+    </Card>
+  </>;
+}
