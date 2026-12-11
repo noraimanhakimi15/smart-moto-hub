@@ -1,3 +1,4 @@
+import InvoiceRequest from './InvoiceRequest.jsx';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { PageHeader, Card, Badge } from '../../components/ui.jsx';
@@ -20,11 +21,13 @@ export default function POSPage() {
   const nav = useNavigate();
   const [products] = useApi('/products');
   const [categories] = useApi('/categories');
-  const { items, add, setQty, remove, clear, total } = useCart();
+  const { items, add, setQty, remove, clear, total, unitPrice } = useCart();
   const [q, setQ] = useState('');
   const [cat, setCat] = useState('');
   const [pay, setPay] = useState('CASH');
   const [cashGiven, setCashGiven] = useState('');
+  const [buyer, setBuyer] = useState(null);
+  const missingBuyer = buyer && (!buyer.name.trim() || !buyer.tin.trim());
   const [busy, setBusy] = useState(false);
 
   const shown = products.filter((p) => p.is_active && (!cat || p.category_id === Number(cat)) && `${p.name} ${p.sku}`.toLowerCase().includes(q.toLowerCase()));
@@ -34,11 +37,11 @@ export default function POSPage() {
     setBusy(true);
     try {
       const order = await api.post('/orders', {
-        order_type: 'POS', payment_method: pay,
+        order_type: 'POS', invoice_request: buyer, payment_method: pay,
         items: items.map((i) => ({ product_id: i.product.id, quantity: i.quantity, selected_options: i.selected_options })),
       });
       clear();
-      nav(`/admin/e-invoices/new?order=${order.id}`);
+      nav(`/admin/receipts/${order.id}`);
     } finally {
       setBusy(false);
     }
@@ -63,7 +66,7 @@ export default function POSPage() {
                 <strong>{p.name}</strong>
                 <span className="mono muted">{p.sku}</span>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span className="price">{rm(p.selling_price)}</span>
+                  <span className="price">{rm(unitPrice(p))}{unitPrice(p) < Number(p.selling_price) && <s className="product-old-price">{rm(p.selling_price)}</s>}</span>
                   <Badge tone={p.stock_qty === 0 ? 'red' : p.stock_qty <= p.reorder_level ? 'amber' : 'grey'}>{p.stock_qty} left</Badge>
                 </div>
               </button>
@@ -75,13 +78,13 @@ export default function POSPage() {
           {items.length === 0 && <p className="muted center">Tap a part to add it.</p>}
           {items.map((i) => (
             <div key={i.key} className="cart-line">
-              <div><strong>{i.product.name}</strong><div className="muted">{Object.entries(i.selected_options ?? {}).map(([key, value]) => `${key}: ${value}`).join(' · ') || 'Standard option'}</div><div className="muted">{rm(i.product.selling_price)}</div></div>
+              <div><strong>{i.product.name}</strong><div className="muted">{Object.entries(i.selected_options ?? {}).map(([key, value]) => `${key}: ${value}`).join(' · ') || 'Standard option'}</div><div className="muted">{rm(unitPrice(i.product))}</div></div>
               <div className="qty">
                 <button onClick={() => (i.quantity === 1 ? remove(i.key) : setQty(i.key, i.quantity - 1))}>−</button>
                 <span>{i.quantity}</span>
                 <button onClick={() => setQty(i.key, i.quantity + 1)}>+</button>
               </div>
-              <strong>{rm(i.product.selling_price * i.quantity)}</strong>
+              <strong>{rm(unitPrice(i.product) * i.quantity)}</strong>
             </div>
           ))}
           <div className="totals">
@@ -98,8 +101,9 @@ export default function POSPage() {
               {change !== null && <div><span className="muted">Change</span><strong style={{ color: change < 0 ? 'var(--red)' : 'var(--green)' }}>{rm(change)}</strong></div>}
             </div>
           )}
-          <button className="btn btn-block" disabled={!items.length || busy || (pay === 'CASH' && (!cashGiven || Number(cashGiven) < total))} onClick={checkout}>
-            {busy ? 'Processing…' : `Charge ${rm(total)} & issue e-invoice`}
+          <InvoiceRequest buyer={buyer} setBuyer={setBuyer} />
+          <button className="btn btn-block" disabled={missingBuyer || !items.length || busy || (pay === 'CASH' && (!cashGiven || Number(cashGiven) < total))} onClick={checkout}>
+            {busy ? 'Processing…' : `Charge ${rm(total)} & issue receipt`}
           </button>
         </Card>
       </div>

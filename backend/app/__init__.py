@@ -1,10 +1,10 @@
 from dotenv import load_dotenv
-from flask import Flask
+from flask import Flask, jsonify, request
 from flask_cors import CORS
 from sqlalchemy import text
 
 from .config import configure
-from .extensions import db, jwt
+from .extensions import db, jwt, limiter
 from . import models  # ensure all ORM tables are registered before create_all()
 from .models import EmissionFactor, FAQ, ReturnRequest
 
@@ -18,6 +18,19 @@ def create_app(config_override=None):
     CORS(app, origins=app.config["CORS_ORIGINS"])
     db.init_app(app)
     jwt.init_app(app)
+    limiter.init_app(app)
+
+    @app.before_request
+    def require_json_object():
+        if request.is_json and not isinstance(request.get_json(silent=True), dict):
+            return jsonify(error="Send a JSON object."), 400
+
+    @app.errorhandler(429)
+    def rate_limited(error):
+        response = error.get_response()
+        response.data = app.json.dumps({"error": "Too many requests. Please try again later."})
+        response.content_type = "application/json"
+        return response
 
     from .m1_users import bp as m1
     from .m2_inventory import bp as m2

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api } from '../../../api/client.js';
 import { useAuth } from '../../../context/auth.js';
 import { useApi } from '../../../hooks/useApi.js';
@@ -16,6 +16,9 @@ const formatKualaLumpur = (value) => {
 
 export default function BookingPage() {
   const { user } = useAuth();
+  const [params] = useSearchParams();
+  const [lines] = useApi('/order-items');
+  const [products] = useApi('/products');
   const navigate = useNavigate();
   const [orders] = useApi('/orders');
   const [models] = useApi('/motorcycle-models');
@@ -25,7 +28,7 @@ export default function BookingPage() {
   const [saving, setSaving] = useState(false);
   const [paying, setPaying] = useState(false);
   const [saved, setSaved] = useState(null);
-  const [form, setForm] = useState({ customer_name: user?.full_name ?? '', phone: user?.phone ?? '', bike_model: '', bike_year: '', registration_no: '', service_type: 'Installation consultation', description: '', order_id: '' });
+  const [form, setForm] = useState({ customer_name: user?.full_name ?? '', phone: user?.phone ?? '', bike_model: '', bike_year: '', registration_no: '', service_type: params.has('trade') ? 'Trade-in inspection' : 'Installation consultation', description: '', order_id: params.get('order') || '', order_item_id: '', part_name: '' });
 
   const today = useMemo(() => {
     const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kuala_Lumpur', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
@@ -37,7 +40,7 @@ export default function BookingPage() {
     date.setUTCDate(today.getUTCDate() + (weekOffset * 7) + index);
     return date;
   }), [today, weekOffset]);
-  const paidOrders = orders.filter((order) => order.customer_id === user?.id && order.status === 'PAID');
+  const paidOrders = orders.filter((order) => order.customer_id === user?.id && !['PENDING', 'CANCELLED'].includes(order.status));
 
   const change = (key, value) => setForm((current) => ({ ...current, [key]: value }));
   const slotIsPast = (date, hour) => {
@@ -109,9 +112,18 @@ export default function BookingPage() {
           <label className="field">Bike model *<input required list="booking-bike-models" maxLength={100} placeholder="e.g. Yamaha Y15ZR" value={form.bike_model} onChange={(e) => change('bike_model', e.target.value)} /><datalist id="booking-bike-models">{models.map((model) => <option key={model.id} value={`${model.brand} ${model.model}`} />)}</datalist></label>
           <label className="field">Year<input type="number" min="1950" max={new Date().getFullYear() + 1} value={form.bike_year} onChange={(e) => change('bike_year', e.target.value)} /></label>
           <label className="field">Registration number (optional)<input maxLength={20} value={form.registration_no} onChange={(e) => change('registration_no', e.target.value)} /></label>
-          <label className="field">Service type *<select required value={form.service_type} onChange={(e) => change('service_type', e.target.value)}><option>Installation consultation</option><option>Install purchased part</option><option>Repair / troubleshooting</option><option>Maintenance</option><option>Other</option></select></label>
+          <label className="field">Service type *<select required value={form.service_type} onChange={(e) => change('service_type', e.target.value)}><option>Installation consultation</option><option>Install purchased part</option><option>Trade-in inspection</option><option>Repair / troubleshooting</option><option>Maintenance</option><option>Other</option></select></label>
           <label className="field full">Describe what you want done *<textarea required minLength={5} maxLength={1000} rows={4} placeholder="Tell us about the part, issue, or work you need." value={form.description} onChange={(e) => change('description', e.target.value)} /></label>
-          <label className="field full">Link a paid order for free installation (optional)<select value={form.order_id} onChange={(e) => change('order_id', e.target.value)}><option value="">Consultation / no order — RM10 deposit applies</option>{paidOrders.map((order) => <option key={order.id} value={order.id}>Order #{order.id} · RM {Number(order.total_amount).toFixed(2)}</option>)}</select></label>
+          {form.service_type === 'Trade-in inspection' && <>
+            <label className="field">Old motorcycle part<input required maxLength={150} value={form.part_name} placeholder="e.g. Y15ZR rear sport rim" onChange={e => change('part_name', e.target.value)} /></label>
+            <label className="field">Purchased replacement<select required value={form.order_item_id} onChange={e => change('order_item_id', e.target.value)}>
+              <option value="">Choose a part from your paid order</option>
+              {lines.filter(line => line.order_id === Number(form.order_id)).map(line => {
+                const p = products.find(item => item.id === line.product_id);
+                return p && p.catalog_source !== 'X-One second-hand' && <option key={line.id} value={line.id}>{p.name} · #{line.id}</option>;
+              })}</select></label>
+          </>}
+          <label className="field full">Link a paid order for free installation (optional)<select value={form.order_id} required={form.service_type === 'Trade-in inspection'} onChange={e => setForm({ ...form, order_id: e.target.value, order_item_id: '' })}><option value="">Consultation / no order — RM10 deposit applies</option>{paidOrders.map((order) => <option key={order.id} value={order.id}>Order #{order.id} · RM {Number(order.total_amount).toFixed(2)}</option>)}</select></label>
         </div>
         {selected && <p className="booking-selected">Preferred time: <strong>{formatKualaLumpur(`${selected}:00+08:00`)}</strong></p>}
         {error && <p className="booking-error" role="alert">{error}</p>}

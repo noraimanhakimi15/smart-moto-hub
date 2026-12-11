@@ -1,5 +1,5 @@
+import MonthlyTarget from './MonthlyTarget.jsx';
 import { Link } from 'react-router-dom';
-import { BarList } from '../components/ui.jsx';
 import { PageHeader, StatCard, Card, Table, Badge } from '../components/ui.jsx';
 import { useApi, rm } from '../hooks/useApi.js';
 import { useAuth, ROLE } from '../context/auth.js';
@@ -10,11 +10,11 @@ export default function DashboardPage() {
   const role = user?.role_id;
   const isBoss = role === ROLE.BOSS;
   const isStaff = role === ROLE.STAFF;
-  const [products] = useApi('/products');
-  const [summary] = useApi('/dashboard/summary');
-  const [orders] = useApi('/orders');
-  const [bookings] = useApi('/bookings');
-  const [analytics] = useApi('/analytics/summary', !isStaff);
+  const [products] = useApi('/products', !isBoss);
+  const [summary] = useApi('/dashboard/summary', !isBoss);
+  const [orders] = useApi('/orders', !isBoss);
+  const [bookings] = useApi('/bookings', !isBoss);
+  const [brief, , loadingBrief] = useApi('/owner/briefing', isBoss);
 
   const lowStock = products.filter((p) => p.is_active && p.stock_qty <= p.reorder_level);
   const operationalOrders = orders.filter((row) => row.order_type === 'ONLINE' && ['PAID', 'PROCESSING', 'READY_FOR_PICKUP', 'SHIPPED'].includes(row.status));
@@ -23,25 +23,27 @@ export default function DashboardPage() {
   const recentOrders = [...(summary.recent_orders ?? [])].reverse().slice(0, 5);
 
   if (isBoss) {
-    const trend = (analytics.revenue_by_month ?? []).slice(-6).map((row) => ({ label: row.month, value: Number(row.revenue) }));
+    if (loadingBrief) return <p>Loading the owner briefing…</p>;
+    if (!brief.day) return <p role="alert">The owner briefing is unavailable.</p>;
     return <>
-      <PageHeader title="Executive dashboard" subtitle="Business performance, financial health and sustainability · read only" actions={<Link to="/admin/sales-report" className="btn">Open sales report</Link>} />
-      <div className="grid grid-4 mb">
-        <StatCard label="Recorded revenue" value={rm(analytics.revenue ?? 0)} hint="recognized orders" tone="accent" />
-        <StatCard label="Gross margin" value={rm(analytics.gross_margin ?? 0)} hint={`Cost of goods ${rm(analytics.cost_of_goods ?? 0)}`} tone="blue" />
-        <StatCard label="CO₂e avoided" value={`${Number(analytics.delivery_co2e_saved_kg ?? 0).toFixed(1)} kg`} hint={`${analytics.trips_saved ?? 0} supplier trips saved`} tone="green" />
-        <StatCard label="Low stock lines" value={analytics.low_stock_count ?? 0} hint="management attention required" tone="red" />
+      <PageHeader title="Owner briefing" subtitle={`Workshop and shop operations · ${brief.day} · Malaysia time`}
+        actions={<Link to="/admin/sales-report" className="btn btn-ghost">Sales analysis →</Link>} />
+      <MonthlyTarget />
+      <div className="grid grid-3 mb">
+        <StatCard label="Appointments today" value={brief.appointments} hint={`${brief.booked_minutes} workshop minutes booked`} tone="blue" />
+        <StatCard label="Paid orders to prepare" value={brief.packing} hint={`${brief.uncollected} other orders ready for pickup`} tone="accent" />
+        <StatCard label="Parts at reorder level" value={brief.low_count} hint="Active stock lines" tone="red" />
       </div>
       <div className="grid grid-2-1">
-        <Card title="Revenue trend" actions={<Link to="/admin/sales-report" className="link-btn">Full report</Link>}>
-          {trend.length ? <BarList data={trend} format={rm} /> : <p className="muted">Revenue will appear here after sales are recorded.</p>}
-          {analytics.insight_text && <p className="muted" style={{ marginBottom: 0 }}>{analytics.insight_text}</p>}
+        <Card title="Stock to discuss with the manager">
+          <Table rows={brief.stock_watch} empty="All active parts are above their reorder levels." columns={[
+            { key: 'name', label: 'Part' }, { key: 'quantity', label: 'On hand' }, { key: 'reorder', label: 'Reorder level' },
+          ]} />
         </Card>
-        <Card title="Sustainability snapshot" actions={<Link to="/admin/green" className="link-btn">Green analytics</Link>}>
-          <div className="role-dashboard-highlight"><strong>{analytics.approved_batches ?? 0}</strong><span>approved supplier batches</span></div>
-          <div className="role-dashboard-highlight"><strong>{Number(analytics.recycled_metal_kg ?? 0).toFixed(1)} kg</strong><span>metal recorded from trade-ins</span></div>
-          <p className="muted">Audit history is available in the management record.</p>
-          <Link to="/admin/audit-log" className="btn btn-ghost">Review audit log</Link>
+        <Card title="Customer follow-up">
+          <div className="role-dashboard-highlight"><strong>{brief.waiting_bookings}</strong><span>booking requests awaiting a decision</span></div>
+          <div className="role-dashboard-highlight"><strong>{brief.open_returns}</strong><span>open returns and refunds</span></div>
+          <Link className="link-btn" to="/admin/green">View sustainability report →</Link>
         </Card>
       </div>
     </>;
@@ -75,7 +77,7 @@ export default function DashboardPage() {
           ]} rows={pendingBookings.slice(0, 5)} /> : <p className="muted">No new requests. Your confirmed appointments stay in the service timetable.</p>}
         </Card>
       </div>
-      <p className="muted role-dashboard-note">For product prices, descriptions and compatibility, use the catalogue as a reference. Product setup and supplier decisions belong to the Manager.</p>
+
     </>;
   }
 

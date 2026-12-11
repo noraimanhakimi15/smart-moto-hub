@@ -6,7 +6,7 @@ import { ROLE, useAuth } from '../../context/auth.js';
 
 // MODULE 2 — Inventory & Stock Management (Nor Aiman Hakimi)
 // CRUD on `products` + `product_compatibility`. Report: real-time inventory status & stock value.
-const EMPTY = { sku: '', name: '', description: '', category_id: 1, supplier_id: 1, cost_price: 0, selling_price: 0, stock_qty: 0, reorder_level: 0, image_url: '', catalog_source: '', variant_group: '', variant_label: '', variant_options_text: '{}', is_active: 1, compat: [] };
+const EMPTY = { sku: '', name: '', description: '', category_id: 1, supplier_id: 1, cost_price: 0, selling_price: 0, promo_price: '', is_featured: false, is_new_arrival: false, stock_qty: 0, reorder_level: 0, image_url: '', catalog_source: '', variant_group: '', variant_label: '', variant_options_text: '{}', is_active: 1, compat: [] };
 
 function stockStatus(p) {
   if (p.stock_qty === 0) return { label: 'Out of stock', tone: 'red' };
@@ -138,6 +138,8 @@ export default function ProductsPage() {
             <Field label="Supplier"><select value={editing.supplier_id} onChange={set('supplier_id', true)}>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>
             <Field label="Cost price (RM)"><input type="number" step="0.01" value={editing.cost_price} onChange={set('cost_price', true)} /></Field>
             <Field label="Selling price (RM)"><input type="number" step="0.01" value={editing.selling_price} onChange={set('selling_price', true)} /></Field>
+            <Field label="Promotion price (optional)"><input type="number" min="0" step="0.01" value={editing.promo_price ?? ''} onChange={(e) => setEditing({ ...editing, promo_price: e.target.value === '' ? null : Number(e.target.value) })} placeholder="Leave blank for regular price" /></Field>
+            <div className="full product-campaign-options"><label><input type="checkbox" checked={!!editing.is_featured} onChange={(e) => setEditing({ ...editing, is_featured: e.target.checked })} /> Show in Top Products</label><label><input type="checkbox" checked={!!editing.is_new_arrival} onChange={(e) => setEditing({ ...editing, is_new_arrival: e.target.checked })} /> Show in New Arrivals</label></div>
             <Field label="Stock qty"><input type="number" value={editing.stock_qty} disabled={!!editing.id} onChange={set('stock_qty', true)} /></Field>
             {editing.id && <div className="full muted" style={{ fontSize: 12 }}>Record stock changes from Stock Movements so every adjustment is tracked.</div>}
             <Field label="Re-order level"><input type="number" value={editing.reorder_level} onChange={set('reorder_level', true)} /></Field>

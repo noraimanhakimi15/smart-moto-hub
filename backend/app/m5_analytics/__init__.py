@@ -1,12 +1,14 @@
 from collections import defaultdict
-from datetime import date, datetime, timedelta
-from decimal import Decimal
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
+from calendar import monthrange
+from sqlalchemy import text, func
 
 from flask import Blueprint, jsonify, request
 
 from ..extensions import db
-from ..models import BatchOrder, ChatLog, EmissionFactor, OrderItem, Product, SalesOrder, Supplier, TradeIn
-from ..utils import record_audit, register_crud, role_required, to_dict
+from ..models import BatchOrder, ChatLog, EmissionFactor, OrderItem, Product, SalesOrder, Supplier, TradeIn, ServiceBooking, ReturnRequest
+from ..utils import current_user_id, record_audit, register_crud, role_required, to_dict
 
 bp = Blueprint("m5_analytics", __name__, url_prefix="/api")
 
@@ -16,7 +18,7 @@ def ping():
     return {"module": "m5_analytics", "status": "ok"}
 
 
-register_crud(bp, TradeIn, "/trade-ins", read_roles=("manager", "staff", "boss"), write_roles=("manager", "staff"), delete_roles=("manager",))
+register_crud(bp, TradeIn, "/trade-ins", create_roles=("staff",), read_roles=("manager", "staff", "boss"), write_roles=("manager", "staff"), delete_roles=("manager",))
 register_crud(bp, EmissionFactor, "/emission-factors", read_roles=("manager", "boss"), write_roles=("manager",), delete_roles=("manager",))
 
 
@@ -108,17 +110,24 @@ def analytics_summary():
         "approved_batches": len(approved),
         "trips_saved": trips_saved,
         "delivery_co2e_saved_kg": round(trips_saved * float(trip_factor.value), 2) if trip_factor else 0,
-        "recycled_metal_kg": float(sum((Decimal(str(row.weight_kg)) for row in TradeIn.query.all()), Decimal("0"))),
+        "recycled_metal_kg": float(sum((Decimal(str(row.weight_kg)) for row in TradeIn.query.filter_by(status="RECYCLED").all()), Decimal("0"))),
     })
 
 
 @bp.get("/dashboard/summary")
 @role_required("manager", "staff", "boss")
 def dashboard_summary():
+    from flask_jwt_extended import get_jwt
+    role = get_jwt().get("role")
     today = date.today()
     start_of_month = today.replace(day=1)
-    orders = SalesOrder.query.order_by(SalesOrder.id.desc()).limit(5).all()
-    month_orders = SalesOrder.query.filter(
+    recent_query = SalesOrder.query
+    month_query = SalesOrder.query
+    if role == "staff":
+        recent_query = recent_query.filter(SalesOrder.staff_id == current_user_id(), SalesOrder.order_type == "POS")
+        month_query = month_query.filter(SalesOrder.staff_id == current_user_id(), SalesOrder.order_type == "POS")
+    orders = recent_query.order_by(SalesOrder.id.desc()).limit(5).all()
+    month_orders = month_query.filter(
         SalesOrder.created_at >= start_of_month,
         SalesOrder.status.in_(["PAID", "PROCESSING", "READY_FOR_PICKUP", "SHIPPED", "DELIVERED", "COMPLETED"]),
     ).all()
@@ -166,3 +175,77 @@ def delete_batch(batch_id):
     db.session.delete(batch)
     db.session.commit()
     return "", 204
+
+@bp.get("/owner/briefing")
+@role_required("boss")
+def owner_briefing():
+    today = datetime.now(timezone(timedelta(hours=8))).date()
+    # Service appointments store local workshop time.
+    appointments = ServiceBooking.query.filter(
+        ServiceBooking.status == "CONFIRMED", ServiceBooking.scheduled_at >= today,
+        ServiceBooking.scheduled_at < today + timedelta(days=1),
+    )
+    low = Product.query.filter(Product.is_active.is_(True), Product.stock_qty <= Product.reorder_level)
+    return jsonify(
+        day=today.isoformat(),
+        appointments=appointments.count(),
+        booked_minutes=sum(duration or 0 for (duration,) in appointments.with_entities(ServiceBooking.duration_minutes)),
+        waiting_bookings=ServiceBooking.query.filter_by(status="PENDING").count(),
+        packing=SalesOrder.query.filter(SalesOrder.order_type == "ONLINE", SalesOrder.status.in_(["PAID", "PROCESSING"])).count(),
+        uncollected=SalesOrder.query.filter_by(status="READY_FOR_PICKUP").count(),
+        open_returns=ReturnRequest.query.filter(ReturnRequest.status.in_(["REQUESTED", "APPROVED"])).count(),
+        low_count=low.count(),
+        stock_watch=[{"id": row.id, "name": row.name, "quantity": row.stock_qty, "reorder": row.reorder_level}
+                     for row in low.order_by(Product.stock_qty, Product.id).limit(5)],
+    )
+
+SHOP_ZONE = timezone(timedelta(hours=8))
+SALES_STATUSES = ("PAID", "PROCESSING", "READY_FOR_PICKUP", "SHIPPED", "DELIVERED", "COMPLETED")
+
+
+def monthly_activity(start, end):
+    # orders.created_at is a TIMESTAMP in the session timezone. Appointments
+    # use a DATETIME containing the workshop's local clock time.
+    sales = db.session.query(func.sum(SalesOrder.total_amount)).filter(
+        SalesOrder.status.in_(SALES_STATUSES),
+        SalesOrder.created_at >= func.from_unixtime(start.timestamp()),
+        SalesOrder.created_at < func.from_unixtime(end.timestamp()),
+    ).scalar()
+    bookings = ServiceBooking.query.filter(
+        ServiceBooking.status.in_(("CONFIRMED", "COMPLETED")),
+        ServiceBooking.scheduled_at >= start.replace(tzinfo=None),
+        ServiceBooking.scheduled_at < end.replace(tzinfo=None),
+    ).count()
+    return {"sales": float(sales or 0), "bookings": bookings}
+
+
+@bp.route("/owner/monthly-target", methods=["GET", "PUT"])
+@role_required("boss")
+def monthly_target():
+    now = datetime.now(SHOP_ZONE)
+    start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    previous = (start - timedelta(days=1)).replace(day=1)
+    last_days = monthrange(previous.year, previous.month)[1]
+    comparable = start if now.day > last_days else previous.replace(
+        day=now.day, hour=now.hour, minute=now.minute, second=now.second, microsecond=now.microsecond)
+    month = start.date()
+    if request.method == "PUT":
+        payload = request.get_json(silent=True) or {}
+        if payload.get("month") != month.isoformat()[:7]:
+            return jsonify(error="The reporting month changed. Refresh before saving."), 409
+        try:
+            amount = Decimal(str(payload.get("amount")))
+            if not amount.is_finite() or not 0 < amount < 10**12 or amount != amount.quantize(Decimal("0.01")):
+                raise ValueError
+        except (InvalidOperation, ValueError):
+            return jsonify(error="Enter a positive target in RM with up to two decimal places."), 400
+        db.session.execute(text("INSERT INTO monthly_sales_targets (target_month, amount) VALUES (:month,:amount) "
+                                "ON DUPLICATE KEY UPDATE amount=VALUES(amount)"), {"month": month, "amount": amount})
+        record_audit("UPDATE", "monthly_sales_targets", detail=f"{month:%Y-%m} sales target RM{amount:.2f}")
+        db.session.commit()
+    amount = db.session.execute(text("SELECT amount FROM monthly_sales_targets WHERE target_month=:month"),
+                                {"month": month}).scalar()
+    return jsonify(month=month.isoformat()[:7], previous_month=previous.strftime("%Y-%m"),
+                   through=now.strftime("%d %b, %H:%M"), target=float(amount) if amount else None,
+                   current=monthly_activity(start, now), previous=monthly_activity(previous, comparable),
+                   previous_full=monthly_activity(previous, start))

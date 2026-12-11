@@ -1,52 +1,111 @@
+import { Link } from 'react-router-dom';
+import ReplacementDesk from './ReplacementDesk.jsx';
 import { useState } from 'react';
-import { PageHeader, Table, Modal, Field, StatCard } from '../../components/ui.jsx';
-import { useApi } from '../../hooks/useApi.js';
+import { PageHeader, Badge, Modal, Field, Card, StatCard, BarList, Table } from '../../components/ui.jsx';
+import { rm, useApi } from '../../hooks/useApi.js';
 import { api } from '../../api/client.js';
 
-// MODULE 5 — Recyclable trade-in log (needs a `trade_ins` table in the ERD).
-const EMPTY = { product_desc: '', material: 'Steel', weight_kg: 0, customer_id: '' };
+import { useAuth, ROLE } from '../../context/auth.js';
+
+const LANES = [
+  { title: 'Inspection', statuses: ['ASSESSED'], tone: 'amber' },
+  { title: 'Accepted & resale', statuses: ['ACCEPTED', 'LISTED'], tone: 'green' },
+  { title: 'Closed', statuses: ['REJECTED', 'RECYCLED'], tone: 'grey' },
+];
+const format = value => value.charAt(0) + value.slice(1).toLowerCase();
+const EMPTY = { product_desc: '', material: 'Part', weight_kg: 0, customer_id: '', item_condition: 'UNKNOWN', status: 'ASSESSED', resale_price: '', inspection_notes: '' };
 
 export default function TradeInsPage() {
   const [rows, setRows] = useApi('/trade-ins');
   const [users] = useApi('/users');
+  const { user } = useAuth();
+  const manager = user.role_id === ROLE.MANAGER;
+  const [inspections] = useApi('/replacement-inspections', manager);
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [search, setSearch] = useState('');
+  const [status, setStatus] = useState('');
+  const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(null);
   const save = async () => {
-    const rec = { ...editing, customer_id: editing.customer_id ? Number(editing.customer_id) : null };
+    const rec = { ...editing, customer_id: editing.customer_id ? Number(editing.customer_id) : null, resale_price: editing.resale_price === '' ? null : editing.resale_price === null ? null : Number(editing.resale_price) };
+    if (busy || !rec.product_desc.trim()) return;
+    setBusy(true);
+    try {
     const saved = editing.id ? await api.put(`/trade-ins/${editing.id}`, rec) : await api.post('/trade-ins', rec);
     setRows(editing.id ? rows.map((row) => (row.id === saved.id ? saved : row)) : [...rows, saved]);
     setEditing(null);
+    } catch { /* API errors appear in the shared alert. */ } finally { setBusy(false); }
   };
-  const del = async (row) => {
-    if (!confirm(`Delete the ${row.material} trade-in record?`)) return;
-    await api.del(`/trade-ins/${row.id}`);
-    setRows(rows.filter((item) => item.id !== row.id));
-  };
-  const byMat = rows.reduce((m, r) => ({ ...m, [r.material]: (m[r.material] ?? 0) + r.weight_kg }), {});
+  const customer = row => row.customer ?? users.find(u => u.id === row.customer_id)?.full_name ?? 'Walk-in';
+  const completedInspections = inspections.filter(i => i.outcome).map(i => ({
+    id: 'BK-' + i.booking_id, linked: true, created_at: i.scheduled_at, product_desc: i.part_name,
+    item_condition: { RESALE: 'Usable', UNUSABLE: 'Unusable', REJECTED: 'Declined' }[i.outcome],
+    status: { RESALE: 'LISTED', UNUSABLE: 'ACCEPTED', REJECTED: 'REJECTED' }[i.outcome],
+    customer: i.customer, resale_price: i.resale_price, points: i.points, listing_id: i.listing_id,
+  }));
+  const visible = [...rows, ...completedInspections].filter(row => (!status || row.status === status)
+    && (!from || row.created_at.slice(0, 10) >= from) && (!to || row.created_at.slice(0, 10) <= to)
+    && [row.product_desc, customer(row), row.id].join(' ').toLowerCase().includes(search.trim().toLowerCase()))
+    .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
 
   return (
     <>
-      <PageHeader module="Module 5" title="Trade-in Recycling Log" subtitle="Old metal parts collected for recycling" actions={<button className="btn" onClick={() => setEditing({ ...EMPTY })}>+ Log trade-in</button>} />
-      <div className="grid grid-4 mb">
-        {Object.entries(byMat).map(([k, v]) => <StatCard key={k} label={k} value={`${v.toFixed(1)} kg`} tone="green" />)}
+      <PageHeader title={manager ? 'Trade-in review' : 'Trade-in inspection desk'}
+        subtitle={manager ? 'Review inspection outcomes, resale prices and decisions.' : 'Review walk-in parts and record the workshop’s decision.'}
+        actions={!manager && <button className="btn" onClick={() => setEditing({ ...EMPTY })}>+ Record walk-in part</button>} />
+      {!manager && <ReplacementDesk staff />}
+      <div className="toolbar inspection-filter">
+        <input type="search" aria-label="Search inspections" placeholder="Find a part, customer or inspection number" value={search} onChange={e => setSearch(e.target.value)} />
+        {manager && <><label>From <input type="date" value={from} max={to} onChange={e => setFrom(e.target.value)} /></label>
+          <label>To <input type="date" value={to} min={from} onChange={e => setTo(e.target.value)} /></label></>}
+        <select aria-label="Inspection outcome" value={status} onChange={e => setStatus(e.target.value)}>
+          <option value="">All outcomes</option>{LANES.flatMap(lane => lane.statuses).map(s => <option value={s} key={s}>{format(s)}</option>)}
+        </select>
       </div>
-      <Table
-        columns={[
-          { key: 'created_at', label: 'Date' },
-          { key: 'product_desc', label: 'Item' },
-          { key: 'material', label: 'Material' },
-          { key: 'weight_kg', label: 'Weight', align: 'right', render: (r) => `${r.weight_kg} kg` },
-          { key: 'customer_id', label: 'From', render: (r) => users.find((u) => u.id === r.customer_id)?.full_name ?? <span className="muted">Walk-in</span> },
-          { key: 'a', label: '', align: 'right', render: (r) => <div className="row-actions"><button className="link-btn" onClick={() => setEditing({ ...r })}>Edit</button><button className="link-btn danger" onClick={() => del(r)}>Delete</button></div> },
-        ]}
-        rows={rows}
-      />
+      {manager ? <>
+        <div className="grid grid-3 mb">
+          <StatCard label="Inspections in selection" value={visible.length} />
+          <StatCard label="Listed parts" value={visible.filter(r => r.status === 'LISTED').length} />
+          <StatCard label="Listed asking value" value={rm(visible.filter(r => r.status === 'LISTED').reduce((sum, r) => sum + Number(r.resale_price || 0), 0))} tone="accent" />
+        </div>
+        <Card title="Assessment outcomes" className="mb"><BarList data={LANES.flatMap(lane => lane.statuses)
+          .map(key => ({ label: format(key), value: visible.filter(r => r.status === key).length }))} /></Card>
+        <Table rows={visible} empty="No inspections match." columns={[
+          { key: 'created_at', label: 'Date' }, { key: 'product_desc', label: 'Part' },
+          { key: 'item_condition', label: 'Condition' }, { key: 'status', label: 'Outcome' },
+          { key: 'resale_price', label: 'Asking price', render: r => r.resale_price ? rm(r.resale_price) : '—' },
+          { key: 'review', label: 'Review', render: r => r.linked ? <><strong>{r.points} pts</strong>{r.listing_id && <p><Link to={`/shop?product=${r.listing_id}`}>View listing</Link></p>}</> : <button className="link-btn" onClick={() => setEditing({ ...r })}>Review decision</button> },
+        ]} />
+      </> : <div className="inspection-board">{LANES.map(lane => {
+        const cards = visible.filter(row => lane.statuses.includes(row.status ?? 'ASSESSED'));
+        return <section key={lane.title} className={`inspection-lane ${lane.tone}`}>
+          <header><h2>{lane.title}</h2><span>{cards.length}</span></header>
+          {cards.map(row => <article className="inspection-ticket" key={row.id}>
+            <small>#{row.id} · {row.created_at}</small><h3>{row.product_desc}</h3><p>{customer(row)}</p>
+            <Badge tone={lane.tone}>{format(row.status ?? 'ASSESSED')}</Badge>
+            <dl><dt>Condition</dt><dd>{format(row.item_condition || 'UNKNOWN')}</dd>
+              {row.resale_price > 0 && <><dt>Resale price</dt><dd>{rm(row.resale_price)}</dd></>}
+              {row.status === 'RECYCLED' && <><dt>Weight</dt><dd>{row.weight_kg} kg</dd></>}
+            </dl>
+            {row.inspection_notes && <p className="inspection-note">{row.inspection_notes}</p>}
+            <footer><button className="link-btn" onClick={() => setEditing({ ...row })}>Open inspection →</button>
+              </footer>
+          </article>)}
+          {!cards.length && <p className="lane-empty">No matching inspections.</p>}
+        </section>;
+      })}</div>}
       <Modal open={!!editing} title={editing?.id ? 'Edit trade-in' : 'Log trade-in'} onClose={() => setEditing(null)}
-        footer={<><button className="btn btn-ghost" onClick={() => setEditing(null)}>Cancel</button><button className="btn" onClick={save}>Save</button></>}>
+        footer={<><button className="btn btn-ghost" onClick={() => setEditing(null)}>Cancel</button><button className="btn" disabled={busy || !editing?.product_desc?.trim()} onClick={save}>Save inspection</button></>}>
         {editing && (
           <div className="form-grid">
             <div className="full"><Field label="Item description"><input value={editing.product_desc} onChange={(e) => setEditing({ ...editing, product_desc: e.target.value })} /></Field></div>
-            <Field label="Material"><select value={editing.material} onChange={(e) => setEditing({ ...editing, material: e.target.value })}>{['Steel', 'Stainless steel', 'Aluminium', 'Cast iron', 'Rubber'].map((m) => <option key={m}>{m}</option>)}</select></Field>
-            <Field label="Weight (kg)"><input type="number" step="0.1" value={editing.weight_kg} onChange={(e) => setEditing({ ...editing, weight_kg: Number(e.target.value) })} /></Field>
+            <Field label="Condition"><select value={editing.item_condition ?? 'UNKNOWN'} onChange={(e) => setEditing({ ...editing, item_condition: e.target.value })}>{['UNKNOWN', 'GOOD', 'FAIR', 'UNUSABLE'].map((m) => <option key={m}>{m}</option>)}</select></Field>
+            <Field label="Assessment outcome"><select value={editing.status ?? 'ASSESSED'} onChange={(e) => setEditing({ ...editing, status: e.target.value })}>{['ASSESSED', 'ACCEPTED', 'LISTED', 'RECYCLED', 'REJECTED'].map((m) => <option key={m}>{m}</option>)}</select></Field>
+            <Field label="Resale price (RM)"><input type="number" min="0" step="0.01" value={editing.resale_price ?? ''} onChange={(e) => setEditing({ ...editing, resale_price: e.target.value === '' ? null : Number(e.target.value) })} /></Field>
+            <Field label="Material (for recycling records)"><input value={editing.material} onChange={(e) => setEditing({ ...editing, material: e.target.value })} /></Field>
+            <Field label="Weight (kg, only for recycled items)"><input type="number" min="0" step="0.1" value={editing.weight_kg} onChange={(e) => setEditing({ ...editing, weight_kg: Number(e.target.value) })} /></Field>
+            <div className="full"><Field label="Inspection notes"><textarea maxLength="1000" value={editing.inspection_notes ?? ''} onChange={(e) => setEditing({ ...editing, inspection_notes: e.target.value })} /></Field></div>
             <div className="full"><Field label="Customer (optional)"><select value={editing.customer_id ?? ''} onChange={(e) => setEditing({ ...editing, customer_id: e.target.value })}><option value="">Walk-in</option>{users.filter((u) => u.role_id === 3).map((u) => <option key={u.id} value={u.id}>{u.full_name}</option>)}</select></Field></div>
           </div>
         )}

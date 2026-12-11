@@ -15,10 +15,36 @@ const GROUP_LABELS = {
   'nlk-adjustable-monoshock-lc135': 'NLK Adjustable Monoshock LC135',
 };
 const PROMO_SLIDES = [
-  { eyebrow: 'RIDER-READY COMBOS', title: 'Build your next setup.', description: 'Give your sprocket, chain and service bundles a bold campaign graphic.', action: 'Explore combo kits', query: 'sprocket', image: '' },
-  { eyebrow: 'JUST DROPPED', title: 'Fresh parts. Fresh ride.', description: 'Showcase new arrivals with your own product photography or launch artwork.', action: 'See new arrivals', query: '', image: '' },
-  { eyebrow: 'SHOP PROMOTION', title: 'Make your next upgrade count.', description: 'Feature a limited-time offer, workshop deal or seasonal promotion here.', action: 'Browse the shop', query: '', image: '' },
+  { eyebrow: 'WORKSHOP PICKS', title: 'Parts for your next service', action: 'Explore top products', target: 'featured', image: '/product-images/chain-sprocket.png' },
+  { eyebrow: 'NEW ARRIVALS', title: 'Fresh in the shop', action: 'Browse new arrivals', target: 'new', image: '/product-images/suspension.png' },
+  { eyebrow: 'PROMOTIONS', title: 'Workshop offers', action: 'View promotions', target: 'promo', image: '/product-images/wheel.png' },
 ];
+const COLLECTIONS = { featured: 'Top products', new: 'New arrivals', promo: 'Promotions', used: 'Second-hand marketplace', all: 'All products' };
+
+function ProductTile({ group, open }) {
+  const { product } = group;
+  return <button type="button" className="product-tile shop-product-card" onClick={() => open(group)}>
+    {product.image_url
+      ? <img loading="lazy" className="product-thumb" src={product.image_url} alt="" />
+      : <span className="product-thumb shop-product-placeholder" aria-hidden="true">{ICON[product.category_id] ?? '🏍️'}</span>}
+    <strong className="shop-product-name">{product.catalog_source === 'X-One second-hand' && 'Used · '}{group.name}</strong>
+    <span className="shop-product-summary"><span className="price">{group.variants.length > 1 && 'From '}{rm(group.price)}</span>
+      {group.stock === 0 && <small>Sold out</small>}
+    </span>
+  </button>;
+}
+
+function ProductShelf({ title, groups, open, seeAll, empty }) {
+  return <section className="market-section">
+    <div className="market-heading"><h2>{title}</h2>
+      {groups.length > 0 && <button className="link-btn" onClick={seeAll}>See all <span aria-hidden="true">→</span></button>}
+    </div>
+    {groups.length ? <div className="market-rail">{groups.slice(0, 6).map(group =>
+      <ProductTile key={group.key} group={group} open={open} />)}</div> : <p className="muted">{empty}</p>}
+  </section>;
+}
+
+const currentPrice = (product) => Number(product.promo_price) > 0 && Number(product.promo_price) < Number(product.selling_price) ? Number(product.promo_price) : Number(product.selling_price);
 
 function modelInName(product, models) {
   const match = product.name.match(/\(([^()]*)\)/);
@@ -55,13 +81,13 @@ function catalogGroups(products, models) {
     const variants = [...unique.values()];
     const name = GROUP_LABELS[group.key.replace(/^variant-/, '')] ?? group.product.name;
     const productStock = new Map(variants.map((variant) => [variant.product.id, Number(variant.product.stock_qty)]));
-    return { ...group, name, variants, price: Math.min(...variants.map((variant) => Number(variant.product.selling_price))), stock: [...productStock.values()].reduce((sum, stock) => sum + stock, 0) };
+    return { ...group, name, variants, price: Math.min(...variants.map((variant) => currentPrice(variant.product))), stock: [...productStock.values()].reduce((sum, stock) => sum + stock, 0) };
   });
 }
 
 export default function ShopPage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const [products] = useApi('/products');
+  const [products, , loadingProducts] = useApi('/products');
   const [categories] = useApi('/categories');
   const [models] = useApi('/motorcycle-models');
   const [compat] = useApi('/product-compatibility');
@@ -78,6 +104,11 @@ export default function ShopPage() {
   const [selectedOptions, setSelectedOptions] = useState(null);
   const [quantity, setQuantity] = useState(1);
   const [activePromo, setActivePromo] = useState(0);
+  const requestedCollection = searchParams.get('browse');
+  const collection = Object.hasOwn(COLLECTIONS, requestedCollection) ? requestedCollection : 'all';
+  const browsing = Boolean(requestedCollection || model || cat || q || minPrice || maxPrice || inStockOnly || sort !== 'recommended');
+  const [page, setPage] = useState(1);
+  const pageSize = 12;
 
   useEffect(() => {
     const timer = window.setInterval(() => setActivePromo((current) => (current + 1) % PROMO_SLIDES.length), 6000);
@@ -85,13 +116,18 @@ export default function ShopPage() {
   }, []);
 
   const fitIds = model ? compat.filter((row) => row.motorcycle_model_id === Number(model)).map((row) => row.product_id) : null;
-  const shown = products.filter((product) => product.is_active
+  const filtered = products.filter((product) => product.is_active
     && (!fitIds || fitIds.includes(product.id))
     && (!cat || product.category_id === Number(cat))
     && (!inStockOnly || product.stock_qty > 0)
-    && (!minPrice || Number(product.selling_price) >= Number(minPrice))
-    && (!maxPrice || Number(product.selling_price) <= Number(maxPrice))
+    && (!minPrice || currentPrice(product) >= Number(minPrice))
+    && (!maxPrice || currentPrice(product) <= Number(maxPrice))
     && `${product.name} ${product.sku} ${product.description ?? ''}`.toLowerCase().includes(q.trim().toLowerCase()));
+  const shown = filtered.filter((product) => collection === 'used' ? product.catalog_source === 'X-One second-hand' && product.stock_qty > 0
+    : collection === 'featured' ? product.is_featured
+    : collection === 'new' ? product.is_new_arrival
+      : collection === 'promo' ? Number(product.promo_price) > 0 && Number(product.promo_price) < Number(product.selling_price)
+        : true);
   const groups = useMemo(() => catalogGroups(shown, models), [shown, models]);
   const requestedProductId = Number(searchParams.get('product') || 0);
   const allGroups = useMemo(() => catalogGroups(products.filter((entry) => entry.is_active), models), [products, models]);
@@ -107,6 +143,8 @@ export default function ShopPage() {
     if (sort === 'stock') return b.stock - a.stock;
     return 0;
   });
+  const totalPages = Math.max(1, Math.ceil(sortedGroups.length / pageSize));
+  const visiblePage = Math.min(page, totalPages);
   const selectedVariant = activeDetailsGroup?.variants.find((variant) => variant.key === selectedVariantKey)
     ?? (detailsGroup ? detailsGroup.variants[0] : linkedVariant)
     ?? activeDetailsGroup?.variants[0];
@@ -151,26 +189,23 @@ export default function ShopPage() {
   };
 
   const promo = PROMO_SLIDES[activePromo];
+  const browse = (key = 'all', bike = '', category = '') => {
+    setQ(''); setModel(bike); setCat(category); setMinPrice(''); setMaxPrice('');
+    setSort('recommended'); setInStockOnly(false); setPage(1);
+    setSearchParams(key ? { browse: key } : {});
+    window.scrollTo({ top: 0 });
+  };
+  const shelves = {
+    featured: allGroups.filter(group => group.variants.some(({ product }) => product.is_featured)),
+    new: allGroups.filter(group => group.variants.some(({ product }) => product.is_new_arrival)),
+    promo: catalogGroups(products.filter(p => p.is_active && currentPrice(p) < Number(p.selling_price)), models),
+  };
+  const shelf = (key, empty) => <ProductShelf title={COLLECTIONS[key]} groups={shelves[key]}
+    open={openDetails} seeAll={() => browse(key)} empty={empty} />;
 
   return <>
-    <section className="shop-promo" aria-label="Shop promotions" aria-roledescription="carousel">
-      <div className="shop-promo-copy">
-        <span className="shop-promo-eyebrow">{promo.eyebrow}</span>
-        <h1>{promo.title}</h1>
-        <p>{promo.description}</p>
-        <button type="button" className="btn shop-promo-cta" onClick={() => { setQ(promo.query); document.querySelector('.shop-search-bar input')?.focus(); }}>{promo.action}<span aria-hidden="true"> →</span></button>
-      </div>
-      <div className="shop-promo-art" aria-label={promo.image ? undefined : 'Banner artwork placeholder'}>
-        {promo.image ? <img src={promo.image} alt={`${promo.eyebrow} banner`} /> : <div className="shop-promo-art-placeholder"><span aria-hidden="true">＋</span><strong>Add banner artwork</strong><small>Place the image in frontend/public/banners and set its path in PROMO_SLIDES</small></div>}
-      </div>
-      <div className="shop-promo-controls">
-        <button type="button" aria-label="Previous promotion" onClick={() => setActivePromo((activePromo + PROMO_SLIDES.length - 1) % PROMO_SLIDES.length)}>‹</button>
-        <div className="shop-promo-dots">{PROMO_SLIDES.map((slide, index) => <button type="button" key={slide.eyebrow} className={index === activePromo ? 'active' : ''} aria-label={`Show promotion ${index + 1}: ${slide.eyebrow}`} aria-current={index === activePromo ? 'true' : undefined} onClick={() => setActivePromo(index)} />)}</div>
-        <button type="button" aria-label="Next promotion" onClick={() => setActivePromo((activePromo + 1) % PROMO_SLIDES.length)}>›</button>
-      </div>
-    </section>
-    <div className="shop-search-bar"><input aria-label="Search products" placeholder="Search motorcycle parts, brands, models…" value={q} onChange={(event) => setQ(event.target.value)} /></div>
-    <div className="toolbar shop-filters">
+    <div className="shop-search-bar"><input type="search" aria-label="Search products" placeholder="Search motorcycle parts, brands, models…" value={q} onChange={(event) => { setQ(event.target.value); setPage(1); }} /></div>
+    <div className="toolbar shop-filters" onChange={() => setPage(1)}>
       <select aria-label="Motorcycle model that fits your bike" value={model} onChange={(event) => setModel(event.target.value)}><option value="">Parts that fit your bike · all models</option>{models.map((entry) => <option key={entry.id} value={entry.id}>{entry.brand} {entry.model} ({entry.year_from}–{entry.year_to ?? 'present'})</option>)}</select>
       <select aria-label="Category" value={cat} onChange={(event) => setCat(event.target.value)}><option value="">All categories</option>{categories.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select>
       <input aria-label="Minimum price" type="number" min="0" placeholder="Min RM" value={minPrice} onChange={(event) => setMinPrice(event.target.value)} />
@@ -180,25 +215,53 @@ export default function ShopPage() {
       {m && <Badge tone="accent">Showing parts for {m.brand} {m.model}</Badge>}
     </div>
 
+    {!browsing && !loadingProducts && <>
+    <section className="shop-promo" aria-label="Shop promotions" aria-roledescription="carousel">
+      <div className="shop-promo-copy">
+        <span className="shop-promo-eyebrow">{promo.eyebrow}</span>
+        <h1>{promo.title}</h1>
+        <button type="button" className="btn shop-promo-cta" onClick={() => browse(promo.target)}>{promo.action} →</button>
+      </div>
+      <div className="shop-promo-art"><img src={promo.image} alt="" /></div>
+      <div className="shop-promo-controls">
+        <button type="button" aria-label="Previous promotion" onClick={() => setActivePromo((activePromo + PROMO_SLIDES.length - 1) % PROMO_SLIDES.length)}>‹</button>
+        <div className="shop-promo-dots">{PROMO_SLIDES.map((slide, index) => <button type="button" key={slide.eyebrow} className={index === activePromo ? 'active' : ''} aria-label={`Show promotion ${index + 1}: ${slide.eyebrow}`} aria-current={index === activePromo ? 'true' : undefined} onClick={() => setActivePromo(index)} />)}</div>
+        <button type="button" aria-label="Next promotion" onClick={() => setActivePromo((activePromo + 1) % PROMO_SLIDES.length)}>›</button>
+      </div>
+    </section>
+      <section className="market-section bike-directory">
+        <div className="market-heading"><h2>Shop by bike</h2></div>
+        <div className="market-directory">{models.map(bike => <button key={bike.id}
+          onClick={() => browse('all', String(bike.id))}><small>{bike.brand}</small><strong>{bike.model}</strong></button>)}</div>
+      </section>
+      {shelf('featured', 'Shop picks will appear here.')}
+      <section className="market-section">
+        <div className="market-heading"><h2>Shop by category</h2></div>
+        <div className="category-directory">{categories.map(category => <button key={category.id}
+          onClick={() => browse('all', '', String(category.id))}>{category.name} <span aria-hidden="true">↗</span></button>)}</div>
+      </section>
+      {shelf('new', 'New arrivals will appear here.')}
+      {shelf('promo', 'There are no active promotions today.')}
+    </>}
+    <section className="market-section">
+    <div className="market-heading"><h2>{COLLECTIONS[collection]}</h2>
+      {browsing ? <button className="link-btn" onClick={() => browse(null)}>Back to shop home</button>
+        : <small>{sortedGroups.length} listings</small>}</div>
     <div className="product-grid product-grid-shop">
-      {sortedGroups.map((group) => {
-        const product = group.product;
-        return <article key={group.key} className="product-tile shop-product-card" role="button" tabIndex={0} aria-label={`View ${group.name} details`} onClick={() => openDetails(group)} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openDetails(group); } }}>
-          {product.image_url ? <img className="product-thumb" src={product.image_url} alt="" /> : <div className="product-thumb shop-product-placeholder">{ICON[product.category_id] ?? '🏍️'}</div>}
-          <strong className="shop-product-name">{group.name}</strong>
-          <div className="shop-product-summary"><span className="price">{group.variants.length > 1 ? `From ${rm(group.price)}` : rm(group.price)}</span><span className={group.stock > 0 ? 'badge badge-green' : 'badge badge-red'}>{group.stock > 0 ? `${group.stock} in stock` : 'Out of stock'}</span></div>
-          {group.variants.length > 1 && <small className="muted">{group.variants.length} variations · Click to choose</small>}
-        </article>;
-      })}
-      {!sortedGroups.length && <p className="muted">No parts match. Try a broader search.</p>}
+      {sortedGroups.slice((visiblePage - 1) * pageSize, visiblePage * pageSize).map(group =>
+        <ProductTile key={group.key} group={group} open={openDetails} />)}
+      {!sortedGroups.length && <p className="muted">{loadingProducts ? 'Loading parts…' : 'No products match this selection.'}</p>}
     </div>
+    {sortedGroups.length > pageSize && <nav className="shop-pagination" aria-label="Product pages"><button type="button" className="btn btn-ghost" disabled={visiblePage === 1} onClick={() => setPage(visiblePage - 1)}>Previous</button><span>Page {visiblePage} of {totalPages} · {sortedGroups.length} listings</span><button type="button" className="btn btn-ghost" disabled={visiblePage >= totalPages} onClick={() => setPage(visiblePage + 1)}>Next</button></nav>}
 
-    <Modal open={!!activeDetailsGroup} title={activeDetailsGroup?.name} onClose={closeDetails} footer={<><button className="btn btn-ghost" onClick={closeDetails}>Close</button><button className="btn" disabled={!selectedProduct || remainingStock(selectedProduct) === 0 || quantity < 1 || quantity > remainingStock(selectedProduct)} onClick={addSelected}>Add to cart · {selectedProduct && rm(Number(selectedProduct.selling_price) * quantity)}</button></>}>
+    </section>
+
+    <Modal open={!!activeDetailsGroup} title={activeDetailsGroup?.name} onClose={closeDetails} footer={<><button className="btn btn-ghost" onClick={closeDetails}>Close</button><button className="btn" disabled={!selectedProduct || remainingStock(selectedProduct) === 0 || quantity < 1 || quantity > remainingStock(selectedProduct)} onClick={addSelected}>Add to cart · {selectedProduct && rm(currentPrice(selectedProduct) * quantity)}</button></>}>
       {activeDetailsGroup && selectedProduct && <div className="product-detail">
         {selectedProduct.image_url ? <img src={selectedProduct.image_url} alt={selectedProduct.name} className="product-detail-image" /> : <div className="product-detail-placeholder">{ICON[selectedProduct.category_id] ?? '🏍️'}</div>}
-        <div className="product-detail-price">{rm(selectedProduct.selling_price)}</div>
+        <div className="product-detail-price">{rm(currentPrice(selectedProduct))}{currentPrice(selectedProduct) < Number(selectedProduct.selling_price) && <small className="product-old-price">{rm(selectedProduct.selling_price)}</small>}</div>
         <div className="product-detail-meta"><span>SKU: {selectedProduct.sku}</span><span>{categories.find((entry) => entry.id === selectedProduct.category_id)?.name ?? 'Motorcycle parts'}</span><span>{selectedProduct.stock_qty > 0 ? `${remainingStock(selectedProduct)} available` : 'Out of stock'}</span></div>
-        {activeDetailsGroup.variants.some((variant) => variant.label) && <Field label="Model / variation"><div className="product-variation-list">{activeDetailsGroup.variants.filter((variant) => variant.label).map((variant) => <button type="button" key={variant.key} className={`product-variation ${variant.key === selectedVariantKey ? 'active' : ''}`} onClick={() => chooseVariant(variant)}><span>{variant.label}</span><small className="variation-meta">{rm(variant.product.selling_price)} · {variant.product.stock_qty} in stock</small></button>)}</div></Field>}
+        {activeDetailsGroup.variants.some((variant) => variant.label) && <Field label="Model / variation"><div className="product-variation-list">{activeDetailsGroup.variants.filter((variant) => variant.label).map((variant) => <button type="button" key={variant.key} className={`product-variation ${variant.key === selectedVariantKey ? 'active' : ''}`} onClick={() => chooseVariant(variant)}><span>{variant.label}</span><small className="variation-meta">{rm(currentPrice(variant.product))} · {variant.product.stock_qty} in stock</small></button>)}</div></Field>}
         {displayOptions.map(([name, values]) => <Field key={`${selectedProduct.id}-${name}`} label={name}><div className="product-variation-list">{values.map((value) => <button type="button" className={`product-variation ${optionsForSelection[name] === value ? 'active' : ''}`} key={value} onClick={() => setSelectedOptions((current) => ({ ...(current ?? selectedVariant?.options ?? {}), [name]: value }))}>{value}</button>)}</div></Field>)}
         <Field label={`Quantity${selectedProduct.stock_qty ? ` (up to ${remainingStock(selectedProduct)})` : ''}`}><input aria-label="Product quantity" type="number" min="1" max={remainingStock(selectedProduct)} value={quantity} disabled={remainingStock(selectedProduct) === 0} onChange={(event) => setQuantity(Math.max(1, Math.min(remainingStock(selectedProduct), Number(event.target.value) || 1)))} /></Field>
         <section><h3>Product description</h3><p className="product-detail-description">{selectedProduct.description || 'Product information will be added soon.'}</p></section>

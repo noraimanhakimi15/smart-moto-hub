@@ -1,5 +1,6 @@
 """Route-level workflow checks against an isolated in-memory SQLite database."""
 import unittest
+from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 
 from flask_jwt_extended import create_access_token
@@ -63,6 +64,7 @@ class ApiWorkflowTests(unittest.TestCase):
     def tearDown(self):
         db.session.remove()
         db.drop_all()
+        db.engine.dispose()
         self.context.pop()
 
     def headers(self, user_id, role):
@@ -88,8 +90,42 @@ class ApiWorkflowTests(unittest.TestCase):
         self.assertTrue(login.get_json().get("access_token"))
         self.assertEqual(AuditLog.query.filter_by(user_id=user_id, action="LOGIN").count(), 1)
 
-    def test_stock_movement_and_compatibility(self):
-        headers = self.headers(2, "staff")
+    def test_customer_catalogue_and_session_permissions(self):
+        public = self.client.get("/api/products").get_json()[0]
+        customer = self.headers(3, "customer")
+        self.assertEqual(public, self.client.get("/api/products", headers=customer).get_json()[0])
+        self.assertNotIn("cost_price", public)
+        self.assertNotIn("supplier_id", public)
+        self.assertNotIn("reorder_level", public)
+        manager = self.headers(1, "manager")
+        self.assertIn("cost_price", self.client.get("/api/products", headers=manager).get_json()[0])
+        account = db.session.get(User, 1)
+        account.role_id = 2
+        db.session.commit()
+        self.assertEqual(self.client.get("/api/users/me", headers=manager).status_code, 401)
+        account.is_active = False
+        db.session.commit()
+        self.assertEqual(self.client.get("/api/users/me", headers=self.headers(1, "staff")).status_code, 401)
+
+    def test_login_limits_and_request_validation(self):
+        self.assertEqual(self.client.post("/api/users/register", json=[]).status_code, 400)
+        self.assertEqual(self.client.post("/api/users/register", json={"email": 5}).status_code, 400)
+        for _ in range(10):
+            result = self.client.post("/api/users/login", json={"email": "test@example.test", "password": "example"})
+            self.assertEqual(result.status_code, 401)
+        limited = self.client.post("/api/users/login", json={})
+        self.assertEqual(limited.status_code, 429)
+        self.assertIn("Retry-After", limited.headers)
+
+    def test_only_manager_can_edit_stock_and_compatibility(self):
+        staff = self.headers(2, "staff")
+        self.assertEqual(self.client.post("/api/stock-movements", headers=staff, json={
+            "product_id": 1, "movement_type": "IN", "quantity": 2,
+        }).status_code, 403)
+        self.assertEqual(self.client.put("/api/product-compatibility/1", headers=staff, json={
+            "motorcycle_model_ids": [1],
+        }).status_code, 403)
+        headers = self.headers(1, "manager")
         movement = self.client.post("/api/stock-movements", headers=headers, json={
             "product_id": 1, "movement_type": "IN", "quantity": 2,
         })
@@ -113,7 +149,7 @@ class ApiWorkflowTests(unittest.TestCase):
         self.assertEqual(compatibility.status_code, 200, compatibility.get_json())
         self.assertEqual(compatibility.get_json(), [{"product_id": 1, "motorcycle_model_id": 1}])
 
-    def test_pos_sale_deducts_stock_and_issues_demo_invoice(self):
+    def test_pos_sale_deducts_stock_and_provides_receipt_by_default(self):
         response = self.client.post("/api/orders", headers=self.headers(2, "staff"), json={
             "order_type": "POS", "payment_method": "CASH",
             "items": [{"product_id": 1, "quantity": 2}],
@@ -123,17 +159,24 @@ class ApiWorkflowTests(unittest.TestCase):
         self.assertEqual(order.status, "COMPLETED")
         self.assertEqual(float(order.total_amount), 40.0)
         self.assertEqual(db.session.get(Product, 1).stock_qty, 8)
-        self.assertEqual(EInvoice.query.filter_by(order_id=order.id).count(), 1)
+        self.assertEqual(EInvoice.query.filter_by(order_id=order.id).count(), 0)
+        receipt = self.client.get(f"/api/receipts/{order.id}", headers=self.headers(2, "staff"))
+        self.assertEqual(receipt.status_code, 200)
+        self.assertEqual(receipt.get_json()["total"], 40)
+        self.assertEqual(receipt.get_json()["payment_method"], "CASH")
 
     def test_cancelling_pos_sale_restores_stock_and_voids_demo_invoice(self):
         headers = self.headers(2, "staff")
         created = self.client.post("/api/orders", headers=headers, json={
+            "invoice_request": {"name": "Demo Buyer", "tin": "TEST-TIN"},
             "order_type": "POS", "payment_method": "CASH",
             "items": [{"product_id": 1, "quantity": 2}],
         })
         order_id = created.get_json()["id"]
         self.assertEqual(db.session.get(Product, 1).stock_qty, 8)
 
+        self.assertEqual(created.status_code, 201)
+        self.assertEqual(EInvoice.query.filter_by(order_id=order_id).one().status, "ISSUED (sandbox)")
         forbidden = self.client.post(f"/api/orders/{order_id}/void", headers=headers, json={"reason": "Entered incorrectly"})
         self.assertEqual(forbidden.status_code, 403, forbidden.get_json())
         manager_headers = self.headers(1, "manager")
@@ -151,6 +194,7 @@ class ApiWorkflowTests(unittest.TestCase):
         customer_headers = self.headers(3, "customer")
         created = self.client.post("/api/orders", headers=customer_headers, json={
             "order_type": "ONLINE", "delivery_method": "COURIER",
+            "invoice_request": {"name": "Demo Buyer", "tin": "TEST-TIN"},
             "shipping_address": "12 Test Road, Melaka, 75000",
             "shipping_phone": "0123456789",
             "items": [{"product_id": 1, "quantity": 2}],
@@ -161,11 +205,17 @@ class ApiWorkflowTests(unittest.TestCase):
         self.assertEqual(float(created.get_json()["total_amount"]), 50.0)
         self.assertEqual(db.session.get(Product, 1).stock_qty, 10)
 
+        self.assertEqual(EInvoice.query.filter_by(order_id=order_id).one().status, "REQUESTED")
+        self.assertEqual(self.client.get("/api/e-invoices", headers=customer_headers).get_json(), [])
+        self.assertEqual(self.client.get(f"/api/receipts/{order_id}", headers=customer_headers).status_code, 404)
         paid = self.client.post(f"/api/orders/{order_id}/simulate-payment", headers=customer_headers, json={"bank": "Demo bank"})
         self.assertEqual(paid.status_code, 200, paid.get_json())
         self.assertEqual(paid.get_json()["payment"], "SIMULATED")
         self.assertEqual(db.session.get(Product, 1).stock_qty, 8)
-        self.assertEqual(EInvoice.query.filter_by(order_id=order_id).count(), 1)
+        self.assertEqual(EInvoice.query.filter_by(order_id=order_id).one().status, "ISSUED (sandbox)")
+        receipt = self.client.get(f"/api/receipts/{order_id}", headers=customer_headers)
+        self.assertEqual(receipt.status_code, 200)
+        self.assertEqual(receipt.get_json()["total"], 50.0)
         no_tracking = self.client.put(f"/api/orders/{order_id}", headers=self.headers(2, "staff"), json={"status": "SHIPPED"})
         self.assertEqual(no_tracking.status_code, 400, no_tracking.get_json())
         shipped = self.client.put(f"/api/orders/{order_id}", headers=self.headers(2, "staff"), json={"status": "SHIPPED", "tracking_number": "TRACK-123"})
@@ -195,6 +245,59 @@ class ApiWorkflowTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/orders", headers=other_headers).get_json(), [])
         self.assertEqual(self.client.post(f"/api/orders/{order_id}/simulate-payment", headers=other_headers, json={}).status_code, 404)
 
+    def test_paid_pickup_receipt_packing_and_collection(self):
+        customer = self.headers(3, "customer")
+        staff = self.headers(2, "staff")
+        created = self.client.post("/api/orders", headers=customer, json={
+            "order_type": "ONLINE", "delivery_method": "PICKUP", "payment_method": "FPX",
+            "items": [{"product_id": 1, "quantity": 2}],
+        })
+        self.assertEqual(created.status_code, 201, created.get_json())
+        order_id = created.get_json()["id"]
+        path = f"/api/orders/{order_id}"
+        receipt_path = f"/api/receipts/{order_id}"
+
+        def transition(status, actor=staff):
+            return self.client.put(path, headers=actor, json={"status": status})
+
+        def visible_status(actor):
+            orders = self.client.get("/api/orders", headers=actor).get_json()
+            return next(o["status"] for o in orders if o["id"] == order_id)
+
+        self.assertEqual(visible_status(customer), "PENDING")
+        self.assertEqual(self.client.get(receipt_path, headers=customer).status_code, 404)
+        self.assertEqual(transition("READY_FOR_PICKUP").status_code, 409)
+        for _ in range(2):
+            paid = self.client.post(path + "/simulate-payment", headers=customer, json={"bank": "Demo bank"})
+            self.assertEqual(paid.status_code, 200, paid.get_json())
+            self.assertEqual(paid.get_json()["order"]["status"], "PROCESSING")
+        self.assertEqual(visible_status(staff), "PROCESSING")
+        receipt = self.client.get(receipt_path, headers=customer).get_json()
+        other = self.client.post("/api/users/register", json={
+            "full_name": "Another Customer", "email": "separate@example.test", "password": "DifferentAccount123!"
+        })
+        self.assertEqual(other.status_code, 201)
+        other_headers = self.headers(other.get_json()["id"], "customer")
+        self.assertEqual(self.client.get(receipt_path, headers=other_headers).status_code, 404)
+        self.assertEqual(receipt["total"], 40)
+        self.assertEqual(receipt["payment_method"], "FPX_SANDBOX")
+        self.assertEqual(receipt["items"][0]["quantity"], 2)
+        self.assertEqual(receipt["items"][0]["unit_price"], 20)
+        self.assertFalse(EInvoice.query.filter_by(order_id=order_id).count())
+        self.assertEqual(transition("COMPLETED").status_code, 409)
+        self.assertEqual(transition("SHIPPED").status_code, 409)
+        for status, title in [("READY_FOR_PICKUP", "Your order is ready for pickup"),
+                              ("COMPLETED", "Order collected")]:
+            self.assertEqual(transition(status, customer).status_code, 403)
+            for _ in range(2):
+                self.assertEqual(transition(status).status_code, 200)
+            self.assertEqual(visible_status(customer), status)
+            self.assertEqual(visible_status(staff), status)
+            self.assertEqual(Notification.query.filter_by(user_id=3, entity_id=order_id, title=title).count(), 1)
+            self.assertEqual(self.client.get(receipt_path, headers=staff).get_json(), receipt)
+        self.assertEqual(transition("READY_FOR_PICKUP").status_code, 409)
+        self.assertEqual(db.session.get(Product, 1).stock_qty, 8)
+
     def test_inbox_is_private_per_user(self):
         db.session.add_all([
             Notification(user_id=2, category="booking", title="Staff update", message="For staff only"),
@@ -219,6 +322,8 @@ class ApiWorkflowTests(unittest.TestCase):
         self.assertEqual(created.status_code, 201, created.get_json())
         order_id = created.get_json()["id"]
         self.assertEqual(self.client.post(f"/api/orders/{order_id}/simulate-payment", headers=customer_headers, json={}).status_code, 200)
+        ready = self.client.put(f"/api/orders/{order_id}", headers=staff_headers, json={"status": "READY_FOR_PICKUP"})
+        self.assertEqual(ready.status_code, 200, ready.get_json())
         completed = self.client.put(f"/api/orders/{order_id}", headers=staff_headers, json={"status": "COMPLETED"})
         self.assertEqual(completed.status_code, 200, completed.get_json())
         item = OrderItem.query.filter_by(order_id=order_id).first()
@@ -280,6 +385,7 @@ class ApiWorkflowTests(unittest.TestCase):
         self.assertEqual(rows[0]["id"], first_id)
         self.assertGreaterEqual(len(self.client.get("/api/notifications", headers=customer_headers).get_json()), 3)
 
+    @patch.dict("os.environ", {"GEMINI_API_KEY": ""})
     def test_chatbot_uses_faq_and_compatible_database_records(self):
         faq = self.client.post("/api/chatbot/ask", json={"message": "What are opening hours?"})
         self.assertEqual(faq.status_code, 200, faq.get_json())
@@ -301,11 +407,16 @@ class ApiWorkflowTests(unittest.TestCase):
         db.session.commit()
         admin_headers = self.headers(1, "manager")
 
-        trade_in = self.client.post("/api/trade-ins", headers=admin_headers, json={
-            "product_desc": "Scrap brake discs", "material": "Steel", "weight_kg": 2.5,
-        })
+        part = {"product_desc": "Scrap brake discs", "material": "Steel", "weight_kg": 2.5}
+        self.assertEqual(self.client.post("/api/trade-ins", headers=admin_headers, json=part).status_code, 403)
+        trade_in = self.client.post("/api/trade-ins", headers=self.headers(2, "staff"), json=part)
         self.assertEqual(trade_in.status_code, 201, trade_in.get_json())
         self.assertEqual(TradeIn.query.count(), 1)
+        before = self.client.get("/api/analytics/summary", headers=admin_headers)
+        self.assertEqual(before.get_json()["recycled_metal_kg"], 0)
+        trade_id = trade_in.get_json()["id"]
+        recycled = self.client.put(f"/api/trade-ins/{trade_id}", headers=admin_headers, json={"status": "RECYCLED"})
+        self.assertEqual(recycled.status_code, 200, recycled.get_json())
 
         suggested = self.client.post("/api/batch-orders/suggest", headers=admin_headers, json={})
         self.assertEqual(suggested.status_code, 201, suggested.get_json())
@@ -321,15 +432,15 @@ class ApiWorkflowTests(unittest.TestCase):
         self.assertEqual(summary.get_json()["recycled_metal_kg"], 2.5)
         self.assertEqual(self.client.get("/api/analytics/summary", headers=self.headers(2, "staff")).status_code, 403)
 
-        # Existing unexpired admin tokens keep Manager permissions during migration.
-        self.assertEqual(self.client.get("/api/analytics/summary", headers=self.headers(1, "admin")).status_code, 200)
+        # A token with an obsolete role is rejected even before its expiry.
+        self.assertEqual(self.client.get("/api/analytics/summary", headers=self.headers(1, "admin")).status_code, 401)
 
-    def test_boss_can_read_business_reports_but_cannot_change_records(self):
+    def test_boss_can_read_business_reports_but_cannot_access_audit_or_shop_operations(self):
         headers = self.headers(4, "boss")
         self.assertEqual(self.client.get("/api/dashboard/summary", headers=headers).status_code, 200)
         self.assertEqual(self.client.get("/api/analytics/summary", headers=headers).status_code, 200)
         self.assertEqual(self.client.get("/api/orders", headers=headers).status_code, 200)
-        self.assertEqual(self.client.get("/api/audit-logs", headers=headers).status_code, 200)
+        self.assertEqual(self.client.get("/api/audit-logs", headers=headers).status_code, 403)
         self.assertEqual(self.client.get("/api/batch-orders", headers=headers).status_code, 200)
 
         self.assertEqual(self.client.post("/api/batch-orders/suggest", headers=headers, json={}).status_code, 403)

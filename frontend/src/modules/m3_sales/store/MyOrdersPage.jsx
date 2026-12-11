@@ -21,12 +21,20 @@ export default function MyOrdersPage() {
       <Table
         empty="No orders yet."
         columns={[
-          { key: 'id', label: 'Order', render: (r) => <span className="mono">ORD-{r.id}</span> },
+          { key: 'id', label: 'Order', render: (r) => (
+            <div className="order-reference">
+              <span className="mono">ORD-{r.id}</span>
+              {!['PENDING', 'CANCELLED'].includes(r.status) && (
+                <Link className="link-btn order-receipt-link" to={`/shop/receipts/${r.id}`}>View receipt</Link>
+              )}
+            </div>
+          ) },
           { key: 'created_at', label: 'Date' },
           { key: 'payment_method', label: 'Payment' },
           { key: 'status', label: 'Status', render: (r) => <StatusBadge s={r.status} /> },
           { key: 'delivery', label: 'Delivery / tracking', render: (r) => r.delivery_method === 'COURIER' ? <><span>{r.shipping_address}</span>{r.tracking_number && <strong style={{ display: 'block' }}>Tracking: {r.tracking_number}</strong>}</> : r.order_type === 'ONLINE' ? 'Shop pick-up' : '—' },
           { key: 'total_amount', label: 'Total', align: 'right', render: (r) => rm(r.total_amount) },
+          { key: 'inspection', label: 'Trade-in', render: r => !['CANCELLED','PENDING'].includes(r.status) && <Link className="link-btn" to={`/shop/book?trade=1&order=${r.id}`}>Book inspection</Link> },
           { key: 'inv', label: 'e-Invoice', align: 'right', render: (r) => { const i = invoices.find((x) => x.order_id === r.id); return i ? <Link className="link-btn" to={`/shop/invoices/${i.id}`}>{i.invoice_no}</Link> : <span className="muted">—</span>; } },
           { key: 'actions', label: '', align: 'right', render: (r) => r.status === 'PENDING' ? <button className="link-btn danger" onClick={() => cancelPending(r)}>Cancel pending</button> : null },
         ]}

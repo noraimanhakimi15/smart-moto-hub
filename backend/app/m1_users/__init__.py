@@ -6,8 +6,8 @@ from flask_jwt_extended import create_access_token, get_jwt_identity, jwt_requir
 from sqlalchemy.exc import IntegrityError
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from ..extensions import db
-from ..models import AuditLog, Notification, Role, User
+from ..extensions import db, limiter
+from ..models import AuditLog, CustomerAddress, LoyaltyTransaction, Notification, Role, User
 from ..utils import current_user_id, record_audit, role_required, to_dict
 
 bp = Blueprint("m1_users", __name__, url_prefix="/api")
@@ -20,13 +20,16 @@ def ping():
 
 
 @bp.post("/users/register")
+@limiter.limit("10 per hour")
 def register():
     """Public customer registration. Privileged roles are assigned by a manager."""
     data = request.get_json(silent=True) or {}
+    if any(data.get(k) is not None and not isinstance(data[k], str) for k in ("email", "password", "full_name", "phone")):
+        return jsonify(error="Account details must be text"), 400
     name = (data.get("full_name") or "").strip()
     email = (data.get("email") or "").strip().lower()
     password = data.get("password") or ""
-    if not name or not EMAIL_RE.match(email) or not 8 <= len(password) <= 128:
+    if not 1 <= len(name) <= 100 or len(email) > 120 or len((data.get("phone") or "").strip()) > 20 or not EMAIL_RE.fullmatch(email) or not 8 <= len(password) <= 128:
         return jsonify(error="Enter a name, valid email and password of 8-128 characters"), 400
     if User.query.filter_by(email=email).first():
         return jsonify(error="Email is already registered"), 409
@@ -57,8 +60,11 @@ def register():
 
 
 @bp.post("/users/login")
+@limiter.limit("10 per minute; 100 per hour")
 def login():
     data = request.get_json(silent=True) or {}
+    if not isinstance(data.get("email"), str) or not isinstance(data.get("password"), str) or len(data["password"]) > 128:
+        return jsonify(error="Enter a valid email and password"), 400
     email = (data.get("email") or "").strip().lower()
     password = data.get("password") or ""
     user = User.query.filter_by(email=email).first()
@@ -67,7 +73,7 @@ def login():
     if not user.is_active:
         return jsonify(error="This account is disabled"), 403
     token = create_access_token(
-        identity=str(user.id), additional_claims={"role": user.role.name}
+        identity=str(user.id), additional_claims={"role": user.role.name, "session_version": session_version(user.id) if user.role.name == "customer" else 0}
     )
     # This is a public route: no JWT identity exists until after login. Record
     # the authenticated account directly instead of calling record_audit(),
@@ -88,6 +94,104 @@ def login():
 def me():
     user = db.session.get(User, int(get_jwt_identity()))
     return (jsonify(user.to_dict()), 200) if user else (jsonify(error="User not found"), 404)
+
+
+@bp.put("/users/me")
+@jwt_required()
+def update_me():
+    user = db.session.get(User, current_user_id())
+    if not user:
+        return jsonify(error="User not found"), 404
+    data = request.get_json(silent=True) or {}
+    if "full_name" in data:
+        name = str(data["full_name"] or "").strip()
+        if not name:
+            return jsonify(error="Full name cannot be empty"), 400
+        user.full_name = name[:100]
+    if "phone" in data:
+        user.phone = str(data["phone"] or "").strip()[:20] or None
+    record_audit("UPDATE", "users", user.id, "Updated own profile")
+    db.session.commit()
+    return jsonify(user.to_dict())
+
+
+@bp.post("/users/me/password")
+@jwt_required()
+def change_my_password():
+    user = db.session.get(User, current_user_id())
+    data = request.get_json(silent=True) or {}
+    current = data.get("current_password") or ""
+    new = data.get("new_password") or ""
+    if not isinstance(current, str) or len(current) > 128 or not user or not check_password_hash(user.password_hash, current):
+        return jsonify(error="Current password is incorrect"), 400
+    if not isinstance(new, str) or not 8 <= len(new) <= 128:
+        return jsonify(error="New password must be 8-128 characters"), 400
+    user.password_hash = generate_password_hash(new)
+    record_audit("UPDATE", "users", user.id, "Changed own password")
+    db.session.commit()
+    return jsonify(updated=True)
+
+
+@bp.get("/users/me/addresses")
+@role_required("customer")
+def my_addresses():
+    return jsonify([to_dict(row) for row in CustomerAddress.query.filter_by(user_id=current_user_id()).order_by(CustomerAddress.is_default.desc(), CustomerAddress.id.desc()).all()])
+
+
+@bp.post("/users/me/addresses")
+@role_required("customer")
+def add_my_address():
+    data = request.get_json(silent=True) or {}
+    required = ("recipient_name", "phone", "address_line", "city", "state", "postcode")
+    if any(not str(data.get(key) or "").strip() for key in required):
+        return jsonify(error="Complete recipient, phone and delivery address details"), 400
+    user_id = current_user_id()
+    is_default = bool(data.get("is_default")) or not CustomerAddress.query.filter_by(user_id=user_id).first()
+    if is_default:
+        CustomerAddress.query.filter_by(user_id=user_id).update({CustomerAddress.is_default: False})
+    row = CustomerAddress(user_id=user_id, label=str(data.get("label") or "Home")[:40],
+        recipient_name=str(data["recipient_name"]).strip()[:100], phone=str(data["phone"]).strip()[:20],
+        address_line=str(data["address_line"]).strip()[:255], city=str(data["city"]).strip()[:80],
+        state=str(data["state"]).strip()[:80], postcode=str(data["postcode"]).strip()[:12], is_default=is_default)
+    db.session.add(row)
+    db.session.commit()
+    return jsonify(to_dict(row)), 201
+
+
+@bp.put("/users/me/addresses/<int:address_id>")
+@role_required("customer")
+def update_my_address(address_id):
+    row = CustomerAddress.query.filter_by(id=address_id, user_id=current_user_id()).first()
+    if not row:
+        return jsonify(error="Address not found"), 404
+    data = request.get_json(silent=True) or {}
+    for key in ("label", "recipient_name", "phone", "address_line", "city", "state", "postcode"):
+        if key in data:
+            setattr(row, key, str(data[key] or "").strip())
+    if data.get("is_default"):
+        CustomerAddress.query.filter_by(user_id=current_user_id()).update({CustomerAddress.is_default: False})
+        row.is_default = True
+    db.session.commit()
+    return jsonify(to_dict(row))
+
+
+@bp.delete("/users/me/addresses/<int:address_id>")
+@role_required("customer")
+def delete_my_address(address_id):
+    row = CustomerAddress.query.filter_by(id=address_id, user_id=current_user_id()).first()
+    if not row:
+        return jsonify(error="Address not found"), 404
+    db.session.delete(row)
+    db.session.commit()
+    return "", 204
+
+
+@bp.get("/users/me/points")
+@role_required("customer")
+def my_points():
+    rows = LoyaltyTransaction.query.filter_by(user_id=current_user_id()).order_by(LoyaltyTransaction.created_at.desc(), LoyaltyTransaction.id.desc()).limit(500).all()
+    balance = db.session.query(db.func.sum(LoyaltyTransaction.points)).filter_by(user_id=current_user_id()).scalar() or 0
+    return jsonify(balance=int(balance), transactions=[to_dict(row) for row in rows])
 
 
 @bp.get("/users")
@@ -184,7 +288,7 @@ def list_roles():
 
 
 @bp.get("/audit-logs")
-@role_required("manager", "boss")
+@role_required("manager")
 def list_audit_logs():
     rows = AuditLog.query.order_by(AuditLog.id.desc()).limit(1000).all()
     return jsonify([to_dict(row) for row in rows])
@@ -220,3 +324,6 @@ def read_notification(notification_id):
         row.read_at = datetime.now(timezone.utc).replace(tzinfo=None)
         db.session.commit()
     return jsonify(to_dict(row))
+
+
+from .recovery import session_version  # registers public recovery routes on bp

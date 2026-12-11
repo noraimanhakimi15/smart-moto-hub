@@ -80,6 +80,16 @@ def to_dict(row):
     return result
 
 
+# Only these catalogue fields are sent to customers and guests.
+def catalogue_product(product):
+    fields = ("id", "sku", "name", "description", "category_id", "selling_price",
+              "stock_qty", "image_url", "catalog_source", "variant_options", "variant_group",
+              "variant_label", "is_featured", "is_new_arrival", "promo_price", "is_active",
+              "created_at", "updated_at")
+    record = to_dict(product)
+    return {field: record[field] for field in fields}
+
+
 def _role_guard(fn, roles):
     return role_required(*roles)(fn) if roles else fn
 
@@ -93,6 +103,8 @@ def register_crud(
     write_roles=("manager", "staff"),
     delete_roles=("manager",),
     public_read=False,
+    create_roles=None,
+    list_handler=None,
 ):
     """Register a small, allow-listed CRUD API for a single SQLAlchemy model."""
     endpoint = model.__tablename__.replace("_", "")
@@ -159,8 +171,8 @@ def register_crud(
             db.session.rollback()
             return jsonify(error="The record could not be deleted"), 400
 
-    list_view = list_rows if public_read else _role_guard(list_rows, read_roles)
+    list_view = _role_guard(list_handler or list_rows, None if public_read else read_roles)
     blueprint.add_url_rule(path, f"{endpoint}_list", list_view, methods=["GET"])
-    blueprint.add_url_rule(path, f"{endpoint}_create", _role_guard(create_row, write_roles), methods=["POST"])
+    blueprint.add_url_rule(path, f"{endpoint}_create", _role_guard(create_row, create_roles if create_roles is not None else write_roles), methods=["POST"])
     blueprint.add_url_rule(f"{path}/<int:record_id>", f"{endpoint}_update", _role_guard(update_row, write_roles), methods=["PUT"])
     blueprint.add_url_rule(f"{path}/<int:record_id>", f"{endpoint}_delete", _role_guard(delete_row, delete_roles), methods=["DELETE"])

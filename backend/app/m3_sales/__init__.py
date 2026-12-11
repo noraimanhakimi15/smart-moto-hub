@@ -3,11 +3,12 @@ from datetime import datetime, time, timedelta, timezone
 import json
 from urllib.parse import urlparse
 
+from sqlalchemy.orm import aliased
 from flask import Blueprint, current_app, jsonify, request
 from flask_jwt_extended import get_jwt, jwt_required
 
 from ..extensions import db
-from ..models import EInvoice, OrderItem, Product, ReturnRequest, SalesOrder, ServiceBooking, StockMovement, User
+from ..models import ReplacementInspection, EInvoice, LoyaltyTransaction, OrderItem, Product, ReturnRequest, SalesOrder, ServiceBooking, StockMovement, User
 from ..utils import current_user_id, notify_roles, notify_user, record_audit, role_required, to_dict
 
 bp = Blueprint("m3_sales", __name__, url_prefix="/api")
@@ -65,8 +66,23 @@ def create_booking():
     except (TypeError, ValueError):
         return jsonify(error="Choose a valid future date and time and bike year"), 400
     order = db.session.get(SalesOrder, order_id) if order_id else None
-    if order_id and (not order or order.customer_id != current_user_id() or order.status not in {"PAID", "PROCESSING", "SHIPPED", "DELIVERED", "COMPLETED"}):
+    if order_id and (not order or order.customer_id != current_user_id() or order.status not in {"PAID", "PROCESSING", "READY_FOR_PICKUP", "SHIPPED", "DELIVERED", "COMPLETED"}):
         return jsonify(error="Choose one of your paid orders for complimentary installation"), 400
+    inspection = None
+    if data["service_type"] == "Trade-in inspection":
+        part = str(data.get("part_name") or "").strip()
+        if not order or not part or len(part) > 150:
+            return jsonify(error="Select your paid replacement order and name the old motorcycle part"), 400
+        line = OrderItem.query.filter_by(id=data.get("order_item_id"), order_id=order.id).with_for_update().first()
+        if not line or db.session.get(Product, line.product_id).catalog_source == "X-One second-hand":
+            return jsonify(error="Choose a new replacement part on that order"), 400
+        reserved = ReplacementInspection.query.join(ServiceBooking).filter(
+            ReplacementInspection.order_item_id == line.id,
+            ServiceBooking.status.notin_(["CANCELLED", "REJECTED"]),
+        ).count()
+        if reserved >= line.quantity:
+            return jsonify(error="All units on this order line already have inspection bookings"), 409
+        inspection = ReplacementInspection(order_item_id=line.id, part_name=part)
     booking = ServiceBooking(
         customer_id=current_user_id(), order_id=order_id,
         customer_name=str(data["customer_name"]).strip()[:100], phone=str(data["phone"]).strip()[:20],
@@ -78,6 +94,9 @@ def create_booking():
     )
     db.session.add(booking)
     db.session.flush()
+    if inspection:
+        inspection.booking_id = booking.id
+        db.session.add(inspection)
     record_audit("CREATE", "service_bookings", booking.id, "Customer requested a service booking")
     notify_user(booking.customer_id, "booking", "Booking request received", f"Your {booking.service_type} request is waiting for shop review.", entity_type="booking", entity_id=booking.id, link="/shop/bookings")
     notify_roles(("staff", "manager"), "booking", "New service booking", f"{booking.customer_name} requested {booking.service_type} for {booking.bike_model}.", entity_type="booking", entity_id=booking.id, link="/admin/bookings")
@@ -120,6 +139,8 @@ def decide_booking(booking_id):
         if booking.deposit_status == "PAID":
             booking.deposit_status = "REFUND_PENDING"
     elif decision == "CONFIRMED":
+        if booking.service_type == "Trade-in inspection" and get_jwt().get("role") != "staff":
+            return jsonify(error="A staff inspector must claim this appointment"), 403
         if booking.deposit_amount > 0 and booking.deposit_status != "PAID":
             return jsonify(error="The customer must pay the RM10 consultation deposit before confirmation"), 409
         try:
@@ -163,21 +184,17 @@ def decide_booking(booking_id):
     return jsonify(to_dict(booking))
 
 
-def _invoice_for(order):
-    invoice = EInvoice.query.filter_by(order_id=order.id).first()
-    if invoice:
-        return invoice
-    customer = db.session.get(User, order.customer_id) if order.customer_id else None
+def _record_invoice_request(order, buyer):
     total = Decimal(str(order.total_amount))
     invoice = EInvoice(
         order_id=order.id,
         invoice_no=f"INV-{order.created_at.year if order.created_at else 2026}-{order.id:06d}",
-        buyer_name=customer.full_name if customer else "General Public",
-        buyer_tin="EI00000000010",
+        buyer_name=buyer["name"].strip(),
+        buyer_tin=buyer["tin"].strip(),
         total_excl_tax=total,
         tax_amount=Decimal("0.00"),
         total_incl_tax=total,
-        status="VALID (sandbox)",
+        status="REQUESTED" if order.status == "PENDING" else "ISSUED (sandbox)",
     )
     db.session.add(invoice)
     return invoice
@@ -190,9 +207,56 @@ def list_orders():
     query = SalesOrder.query.order_by(SalesOrder.id)
     if role == "customer":
         query = query.filter_by(customer_id=current_user_id())
+    elif role == "staff":
+        query = query.filter((SalesOrder.order_type == "ONLINE") | (SalesOrder.staff_id == current_user_id()))
     elif role not in {"admin", "manager", "staff", "boss"}:
         return jsonify(error="Forbidden"), 403
     return jsonify([to_dict(row) for row in query.limit(1000).all()])
+
+
+@bp.get("/sales-report/data")
+@role_required("manager", "staff", "boss")
+def sales_report_data():
+    role = get_jwt().get("role")
+    query = SalesOrder.query
+    selected_staff = request.args.get("staff_id", type=int)
+    if role == "staff":
+        query = query.filter(SalesOrder.staff_id == current_user_id(), SalesOrder.order_type == "POS")
+    elif selected_staff:
+        query = query.filter(SalesOrder.staff_id == selected_staff)
+    if request.args.get("channel") in {"POS", "ONLINE"}:
+        query = query.filter(SalesOrder.order_type == request.args["channel"])
+    if request.args.get("status"):
+        query = query.filter(SalesOrder.status == request.args["status"])
+    if request.args.get("date_from"):
+        try:
+            query = query.filter(SalesOrder.created_at >= datetime.fromisoformat(request.args["date_from"]))
+        except ValueError:
+            return jsonify(error="Invalid start date"), 400
+    if request.args.get("date_to"):
+        try:
+            query = query.filter(SalesOrder.created_at < (datetime.fromisoformat(request.args["date_to"]) + timedelta(days=1)))
+        except ValueError:
+            return jsonify(error="Invalid end date"), 400
+    orders = query.order_by(SalesOrder.created_at.desc()).limit(2000).all()
+    ids = [row.id for row in orders]
+    items = OrderItem.query.filter(OrderItem.order_id.in_(ids)).all() if ids else []
+    products = Product.query.filter(Product.id.in_({row.product_id for row in items})).all() if items else []
+    staff = User.query.join(User.role).filter_by(name="staff").order_by(User.full_name).all()
+    return jsonify(orders=[to_dict(row) for row in orders], items=[to_dict(row) for row in items], products=[{"id": row.id, "name": row.name} for row in products], staff=[{"id": row.id, "full_name": row.full_name} for row in staff])
+
+
+def wallet_balance(user_id, lock=False):
+    if lock:
+        User.query.filter_by(id=user_id).with_for_update().one()
+        entries = LoyaltyTransaction.query.with_entities(LoyaltyTransaction.points).filter_by(user_id=user_id).with_for_update()
+        return sum(points for (points,) in entries)
+    return db.session.query(db.func.sum(LoyaltyTransaction.points)).filter_by(user_id=user_id).scalar() or 0
+
+
+def wallet_entry(order, points, reason, reference):
+    if points:
+        db.session.add(LoyaltyTransaction(user_id=order.customer_id, points=points, reason=reason, reference=reference))
 
 
 @bp.post("/orders")
@@ -200,10 +264,17 @@ def list_orders():
 def create_order():
     data = request.get_json(silent=True) or {}
     role = get_jwt().get("role")
+    buyer = data.get("invoice_request")
+    if buyer is not None:
+        if not isinstance(buyer, dict) or any(
+            not isinstance(buyer.get(key), str) or not 1 <= len(buyer[key].strip()) <= limit
+            for key, limit in (("name", 120), ("tin", 30))
+        ):
+            return jsonify(error="Enter a buyer name and TIN to request a demo e-invoice"), 400
     order_type = data.get("order_type")
     if order_type not in {"POS", "ONLINE"}:
         return jsonify(error="order_type must be POS or ONLINE"), 400
-    if order_type == "POS" and role not in {"admin", "manager", "staff"}:
+    if order_type == "POS" and role != "staff":
         return jsonify(error="Only shop staff can create POS sales"), 403
     if order_type == "ONLINE" and role != "customer":
         return jsonify(error="Sign in as a customer to place an online order"), 403
@@ -261,29 +332,35 @@ def create_order():
             if set(options) != set(available_options) or any(key not in available_options or value not in available_options[key] for key, value in options.items()):
                 db.session.rollback()
                 return jsonify(error=f"Choose valid options for {product.name}"), 400
-            subtotal += Decimal(str(product.selling_price)) * quantity
-            loaded.append((product, quantity, options))
+            unit_price = Decimal(str(product.promo_price if product.promo_price is not None and product.promo_price < product.selling_price else product.selling_price))
+            subtotal += unit_price * quantity
+            loaded.append((product, quantity, options, unit_price))
 
-        total = subtotal + shipping
+        redeem = data.get("redeemed_points", 0)
+        if type(redeem) is not int or redeem < 0 or redeem > subtotal * 100 or (redeem and order_type != "ONLINE"):
+            return jsonify(error="Choose whole points within the merchandise total"), 400
+        if redeem and redeem > wallet_balance(current_user_id()):
+            return jsonify(error="Insufficient points. Review your cart."), 409
+        total = subtotal - Decimal(redeem) / 100 + shipping
         order = SalesOrder(
             customer_id=current_user_id() if order_type == "ONLINE" else None,
             staff_id=current_user_id() if order_type == "POS" else None,
             order_type=order_type,
             status="COMPLETED" if order_type == "POS" else "PENDING",
-            payment_method=payment_method,
+            payment_method="POINTS" if redeem and total == 0 else payment_method,
             delivery_method=delivery if order_type == "ONLINE" else "PICKUP",
             shipping_address=shipping_address if delivery == "COURIER" else None,
             shipping_phone=shipping_phone if delivery == "COURIER" else None,
-            total_amount=total,
+            total_amount=total, redeemed_points=redeem,
         )
         db.session.add(order)
         db.session.flush()
-        for product, quantity, options in loaded:
+        for product, quantity, options, unit_price in loaded:
             db.session.add(OrderItem(
                 order_id=order.id,
                 product_id=product.id,
                 quantity=quantity,
-                unit_price=product.selling_price,
+                unit_price=unit_price,
                 unit_cost=product.cost_price,
                 selected_options=options,
             ))
@@ -294,8 +371,8 @@ def create_order():
                     movement_type="OUT", quantity=quantity,
                     reference=f"ORD-{order.id}", note="POS sale",
                 ))
-        if order_type == "POS":
-            _invoice_for(order)
+        if buyer is not None:
+            _record_invoice_request(order, buyer)
         record_audit("CREATE", "orders", order.id, f"Created {order_type} order")
         db.session.commit()
         return jsonify(to_dict(order)), 201
@@ -307,7 +384,7 @@ def create_order():
 @bp.post("/orders/<int:order_id>/simulate-payment")
 @jwt_required()
 def simulate_payment(order_id):
-    order = db.session.get(SalesOrder, order_id)
+    order = SalesOrder.query.filter_by(id=order_id).with_for_update().first()
     role = get_jwt().get("role")
     if not order:
         return jsonify(error="Order not found"), 404
@@ -319,12 +396,16 @@ def simulate_payment(order_id):
         return jsonify(error="Only pending online orders can be paid"), 409
     # Payment callbacks can be retried if the browser loses the first response.
     # Return success for an already-paid order without deducting stock twice.
-    if order.status in {"PAID", "PROCESSING", "SHIPPED", "DELIVERED", "COMPLETED"}:
+    if order.status in {"PAID", "PROCESSING", "READY_FOR_PICKUP", "SHIPPED", "DELIVERED", "COMPLETED"}:
         return jsonify({"order": to_dict(order), "payment": "SIMULATED"})
     if order.status != "PENDING":
         return jsonify(error="Only pending online orders can be paid"), 409
 
     items = OrderItem.query.filter_by(order_id=order.id).all()
+    if order.redeemed_points:
+        if wallet_balance(order.customer_id, lock=True) < order.redeemed_points:
+            return jsonify(error="Insufficient points. Return to your cart and adjust the discount."), 409
+        wallet_entry(order, -order.redeemed_points, "Checkout discount", f"REDEEM-{order.id}")
     quantities = {}
     for item in items:
         quantities[item.product_id] = quantities.get(item.product_id, 0) + item.quantity
@@ -343,7 +424,16 @@ def simulate_payment(order_id):
             reference=f"ORD-{order.id}", note="Simulated FPX sandbox payment",
         ))
     order.status = "PROCESSING"
-    _invoice_for(order)
+    if order.customer_id:
+        eligible = sum((Decimal(str(item.unit_price)) * item.quantity for item in items), Decimal("0"))
+        points = int(eligible - Decimal(order.redeemed_points) / 100)
+        if points and not LoyaltyTransaction.query.filter_by(reference=f"ORDER-{order.id}").first():
+            db.session.add(LoyaltyTransaction(user_id=order.customer_id, points=points, reason="Online order paid", reference=f"ORDER-{order.id}"))
+            notify_user(order.customer_id, "points", "Loyalty points earned", f"You earned {points} points for order ORD-{order.id}.", entity_type="order", entity_id=order.id, link="/shop/account")
+    invoice = EInvoice.query.filter_by(order_id=order.id, status="REQUESTED").first()
+    if invoice:
+        invoice.status = "ISSUED (sandbox)"
+        invoice.issued_at = datetime.now(timezone.utc).replace(tzinfo=None)
     record_audit("UPDATE", "orders", order.id, "Simulated FPX sandbox payment approved")
     notify_user(order.customer_id, "sales", "Payment complete · order processing", f"Order ORD-{order.id} is paid and waiting for the shop to prepare it.", entity_type="order", entity_id=order.id, link="/shop/orders")
     notify_roles(("staff", "manager"), "sales", "Paid web order needs packing", f"ORD-{order.id} is paid and ready to prepare for {order.delivery_method.lower()}.", entity_type="order", entity_id=order.id, link="/admin/orders")
@@ -355,7 +445,7 @@ def simulate_payment(order_id):
 @bp.post("/orders/<int:order_id>/cancel")
 @jwt_required()
 def cancel_customer_pending_order(order_id):
-    order = db.session.get(SalesOrder, order_id)
+    order = SalesOrder.query.filter_by(id=order_id).with_for_update().first()
     if not order or order.customer_id != current_user_id():
         return jsonify(error="Order not found"), 404
     if get_jwt().get("role") != "customer":
@@ -363,6 +453,7 @@ def cancel_customer_pending_order(order_id):
     if order.order_type != "ONLINE" or order.status != "PENDING":
         return jsonify(error="Only a pending online checkout can be cancelled"), 409
     order.status = "CANCELLED"
+    EInvoice.query.filter_by(order_id=order.id, status="REQUESTED").update({"status": "VOID (sandbox)"})
     record_audit("UPDATE", "orders", order.id, "Customer cancelled pending checkout")
     notify_roles(("staff", "manager"), "sales", "Online checkout cancelled", f"Customer cancelled pending order ORD-{order.id}.", entity_type="order", entity_id=order.id, link="/admin/orders")
     db.session.commit()
@@ -451,7 +542,18 @@ def decide_return_request(return_id):
     row.staff_note = str(data.get("staff_note") or "").strip()[:500] or None
     if status == "APPROVED":
         item = db.session.get(OrderItem, row.order_item_id)
-        row.refund_amount = Decimal(str(item.unit_price)) * row.quantity
+        face = item.unit_price * row.quantity
+        order = SalesOrder.query.filter_by(id=row.order_id).with_for_update().one()
+        discount_cents = 0
+        if order.redeemed_points:
+            lines = OrderItem.query.filter_by(order_id=order.id).all()
+            prices = {line.id: line.unit_price for line in lines}
+            subtotal = sum(line.unit_price * line.quantity for line in lines)
+            prior = ReturnRequest.query.filter(ReturnRequest.order_id == order.id, ReturnRequest.id != row.id,
+                ReturnRequest.status.in_(["APPROVED", "REFUNDED"])).with_for_update().all()
+            prior_face = sum(prices[r.order_item_id] * r.quantity for r in prior)
+            discount_cents = int((prior_face + face) * order.redeemed_points / subtotal) - int(prior_face * order.redeemed_points / subtotal)
+        row.refund_amount = face - Decimal(discount_cents) / 100
     record_audit("UPDATE", "return_requests", row.id, f"Return request {status.lower()}")
     notify_user(row.customer_id, "returns", f"Return request {status.lower()}", f"Your return request for ORD-{row.order_id} was {status.lower()} by the shop.", entity_type="return", entity_id=row.id, link="/shop/returns")
     db.session.commit()
@@ -468,6 +570,17 @@ def simulate_return_refund(return_id):
         return jsonify(return_request=to_dict(row), refund="SIMULATED")
     if row.status != "APPROVED":
         return jsonify(error="Approve the return request before recording a demo refund"), 409
+    order = SalesOrder.query.filter_by(id=row.order_id).with_for_update().one()
+    User.query.filter_by(id=row.customer_id).with_for_update().one()
+    item = db.session.get(OrderItem, row.order_item_id)
+    restored = int((item.unit_price * row.quantity - row.refund_amount) * 100)
+    wallet_entry(order, restored, "Discount returned on refund", f"REFUND-REDEEM-{row.id}")
+    earned = LoyaltyTransaction.query.filter_by(reference=f"ORDER-{order.id}").first()
+    if earned:
+        prior_cash = sum(r.refund_amount for r in ReturnRequest.query.filter_by(order_id=order.id, status="REFUNDED").with_for_update())
+        merchandise = sum(i.unit_price*i.quantity for i in OrderItem.query.filter_by(order_id=order.id)) - Decimal(order.redeemed_points)/100
+        reversal = int(max(0, merchandise - prior_cash)) - int(max(0, merchandise - prior_cash - row.refund_amount))
+        wallet_entry(order, -reversal, "Purchase points reversed on refund", f"REFUND-EARN-{row.id}")
     row.status = "REFUNDED"
     row.refunded_at = datetime.now(_SHOP_TZ).replace(tzinfo=None)
     record_audit("UPDATE", "return_requests", row.id, f"Simulated refund RM{Decimal(str(row.refund_amount)):.2f} for ORD-{row.order_id}")
@@ -509,10 +622,12 @@ def void_pos_order(order_id):
 @bp.put("/orders/<int:order_id>")
 @role_required("manager", "staff")
 def update_order(order_id):
-    order = db.session.get(SalesOrder, order_id)
+    order = SalesOrder.query.filter_by(id=order_id).with_for_update().first()
     if not order:
         return jsonify(error="Order not found"), 404
     data = request.get_json(silent=True) or {}
+    if order.order_type == "POS":
+        return jsonify(error="Use the manager void action to correct a POS sale"), 409
     status = data.get("status")
     if status not in {"READY_FOR_PICKUP", "SHIPPED", "DELIVERED", "COMPLETED", "CANCELLED"}:
         return jsonify(error="Choose a valid fulfilment status"), 400
@@ -521,7 +636,7 @@ def update_order(order_id):
     if order.status == status:
         return jsonify(to_dict(order))
     if status == "READY_FOR_PICKUP":
-        if order.order_type != "ONLINE" or order.delivery_method != "PICKUP" or order.status != "PROCESSING":
+        if order.order_type != "ONLINE" or order.delivery_method != "PICKUP" or order.status not in {"PAID", "PROCESSING"}:
             return jsonify(error="Only a processing shop-pickup order can be marked ready for pickup"), 409
     elif status == "SHIPPED":
         tracking_number = str(data.get("tracking_number") or "").strip()
@@ -544,7 +659,12 @@ def update_order(order_id):
             return jsonify(error="Pay the online order before completing it"), 409
     elif status == "CANCELLED" and order.status in {"COMPLETED", "SHIPPED", "DELIVERED"}:
         return jsonify(error="This order can no longer be cancelled at its current fulfilment stage"), 409
-    if status == "CANCELLED" and order.status in {"PAID", "PROCESSING"}:
+    if status == "CANCELLED" and order.status in {"PAID", "PROCESSING", "READY_FOR_PICKUP"}:
+        if order.customer_id:
+            User.query.filter_by(id=order.customer_id).with_for_update().one()
+            earned = LoyaltyTransaction.query.filter_by(reference=f"ORDER-{order.id}").first()
+            wallet_entry(order, order.redeemed_points, "Discount returned on cancellation", f"CANCEL-REDEEM-{order.id}")
+            wallet_entry(order, -earned.points if earned else 0, "Purchase points reversed", f"CANCEL-EARN-{order.id}")
         for item in OrderItem.query.filter_by(order_id=order.id).all():
             product = db.session.get(Product, item.product_id)
             if product:
@@ -557,6 +677,8 @@ def update_order(order_id):
         invoice = EInvoice.query.filter_by(order_id=order.id).first()
         if invoice:
             invoice.status = "VOID (sandbox)"
+    if status == "CANCELLED":
+        EInvoice.query.filter_by(order_id=order.id).update({"status": "VOID (sandbox)"})
     order.status = status
     record_audit("UPDATE", "orders", order.id, f"Order status changed to {status}")
     if order.customer_id:
@@ -567,6 +689,8 @@ def update_order(order_id):
             title = "Your order has shipped"
         elif status == "DELIVERED":
             message, title = f"Order ORD-{order.id} is marked delivered.", "Order delivered"
+        elif status == "COMPLETED" and order.delivery_method == "PICKUP":
+            message, title = f"Pickup of order ORD-{order.id} was confirmed at the shop.", "Order collected"
         elif status == "COMPLETED":
             message, title = f"Order ORD-{order.id} is complete.", "Order completed"
         else:
@@ -585,6 +709,8 @@ def list_order_items():
         query = query.join(SalesOrder, OrderItem.order_id == SalesOrder.id).filter(
             SalesOrder.customer_id == current_user_id()
         )
+    elif role == "staff":
+        query = query.join(SalesOrder, OrderItem.order_id == SalesOrder.id).filter((SalesOrder.order_type == "ONLINE") | (SalesOrder.staff_id == current_user_id()))
     elif role not in {"admin", "manager", "staff", "boss"}:
         return jsonify(error="Forbidden"), 403
     return jsonify([to_dict(row) for row in query.limit(2000).all()])
@@ -594,27 +720,100 @@ def list_order_items():
 @jwt_required()
 def list_invoices():
     role = get_jwt().get("role")
-    query = EInvoice.query.order_by(EInvoice.id)
+    query = EInvoice.query.filter(EInvoice.status != "REQUESTED").order_by(EInvoice.id)
     if role == "customer":
         query = query.join(SalesOrder, EInvoice.order_id == SalesOrder.id).filter(
             SalesOrder.customer_id == current_user_id()
         )
+    elif role == "staff":
+        query = query.join(SalesOrder, EInvoice.order_id == SalesOrder.id).filter((SalesOrder.order_type == "ONLINE") | (SalesOrder.staff_id == current_user_id()))
     elif role not in {"admin", "manager", "staff", "boss"}:
         return jsonify(error="Forbidden"), 403
     return jsonify([to_dict(row) for row in query.limit(1000).all()])
 
 
-@bp.post("/e-invoices")
-@role_required("manager", "staff")
-def create_invoice():
-    data = request.get_json(silent=True) or {}
-    try:
-        order_id = int(data.get("order_id"))
-    except (TypeError, ValueError):
-        return jsonify(error="order_id is required"), 400
+@bp.get("/receipts/<int:order_id>")
+@role_required("customer", "staff", "manager", "boss")
+def receipt(order_id):
     order = db.session.get(SalesOrder, order_id)
-    if not order or order.status in {"PENDING", "CANCELLED"}:
-        return jsonify(error="Only paid or completed orders can be invoiced"), 409
-    invoice = _invoice_for(order)
+    role = get_jwt().get("role")
+    if not order or (role == "customer" and order.customer_id != current_user_id()):
+        return jsonify(error="Receipt not found"), 404
+    if role == "staff" and order.order_type == "POS" and order.staff_id != current_user_id():
+        return jsonify(error="Receipt not found"), 404
+    if order.status in {"PENDING", "CANCELLED"}:
+        return jsonify(error="No paid receipt is available for this order"), 404
+    items = OrderItem.query.filter_by(order_id=order.id).order_by(OrderItem.id).all()
+    names = dict(db.session.query(Product.id, Product.name).filter(Product.id.in_([item.product_id for item in items])).all())
+    return jsonify(
+        receipt_no=f"R-{order.id:06d}", order_id=order.id, order_date=order.created_at.isoformat(sep=" "),
+        payment_method=order.payment_method, total=float(order.total_amount), redeemed_points=order.redeemed_points,
+        items=[{"name": names.get(item.product_id, "Motorcycle part"), "options": item.selected_options,
+                "quantity": item.quantity, "unit_price": float(item.unit_price)} for item in items],
+    )
+
+@bp.get("/replacement-inspections")
+@role_required("customer", "staff", "manager")
+def replacement_inspections():
+    listing = aliased(Product)
+    query = db.session.query(ReplacementInspection, ServiceBooking, Product.name, listing.selling_price).select_from(ReplacementInspection).join(
+        ServiceBooking, ServiceBooking.id == ReplacementInspection.booking_id
+    ).join(OrderItem, OrderItem.id == ReplacementInspection.order_item_id).join(Product, Product.id == OrderItem.product_id).outerjoin(listing, listing.id == ReplacementInspection.listing_id)
+    role = get_jwt()["role"]
+    if role == "customer":
+        query = query.filter(ServiceBooking.customer_id == current_user_id())
+    elif role == "staff":
+        query = query.filter(ServiceBooking.staff_id == current_user_id())
+    return jsonify([dict(to_dict(row), booking_status=b.status, bike=b.bike_model, customer=b.customer_name,
+                         scheduled_at=str(b.scheduled_at or b.requested_at), replacement=name, resale_price=float(price) if price is not None else None)
+                    for row, b, name, price in query.order_by(ServiceBooking.requested_at.desc())])
+
+
+@bp.post("/replacement-inspections/<int:booking_id>/decision")
+@role_required("staff")
+def inspect_replacement(booking_id):
+    b = ServiceBooking.query.filter_by(id=booking_id, staff_id=current_user_id()).with_for_update().first()
+    row = ReplacementInspection.query.filter_by(booking_id=booking_id).with_for_update().first()
+    if not b or not row:
+        return jsonify(error="Assigned inspection not found"), 404
+    if row.outcome:
+        return jsonify(error="This inspection has already been recorded"), 409
+    order = SalesOrder.query.filter_by(id=b.order_id).with_for_update().first()
+    if not order or order.status in ("PENDING", "CANCELLED") or b.status != "CONFIRMED":
+        return jsonify(error="A paid replacement order and a confirmed appointment are required"), 409
+    data = request.get_json(silent=True) or {}
+    outcome = data.get("outcome")
+    notes = str(data.get("notes") or "").strip()
+    if outcome not in ("RESALE", "UNUSABLE", "REJECTED") or not 1 <= len(notes) <= 1000:
+        return jsonify(error="Choose an outcome and describe the inspected condition"), 400
+    points = 0
+    if outcome != "REJECTED":
+        points = data.get("points")
+        if type(points) is not int or not 1 <= points <= 100000:
+            return jsonify(error="Enter 1 to 100000 whole points for an accepted part"), 400
+    if outcome == "RESALE":
+        try:
+            price = Decimal(str(data.get("price")))
+            if not price.is_finite() or not 0 < price < 100000000 or price != price.quantize(Decimal(".01")):
+                raise ValueError
+        except (InvalidOperation, ValueError):
+            return jsonify(error="Enter a positive resale price in RM, to two decimal places"), 400
+        line = db.session.get(OrderItem, row.order_item_id)
+        product = Product(sku=f"USED-BK-{b.id}", name=row.part_name, description=f"Second-hand motorcycle part. Workshop inspection: {notes}",
+                          category_id=db.session.get(Product, line.product_id).category_id, selling_price=price,
+                          stock_qty=1, reorder_level=0, catalog_source="X-One second-hand")
+        db.session.add(product)
+        db.session.flush()
+        row.listing_id = product.id
+        db.session.add(StockMovement(product_id=product.id, movement_type="IN", quantity=1,
+                                    reference=f"BK-{b.id}", user_id=current_user_id(), note="Accepted trade-in"))
+    if points:
+        db.session.add(LoyaltyTransaction(user_id=b.customer_id, points=points, reason="Replacement part trade-in",
+                                          reference=f"TRADE-BK-{b.id}"))
+    row.outcome, row.notes, row.points = outcome, notes, points
+    b.status = "COMPLETED"
+    notify_user(b.customer_id, "booking", "Trade-in inspection complete", f"{row.part_name}: {outcome.lower()}. {points} points awarded.",
+                entity_type="booking", entity_id=b.id, link="/shop/bookings")
+    record_audit("UPDATE", "replacement_inspections", b.id, f"{outcome}: {points} points")
     db.session.commit()
-    return jsonify(to_dict(invoice)), 201
+    return jsonify(to_dict(row))

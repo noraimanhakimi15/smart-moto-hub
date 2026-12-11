@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom';
+import { ROLE, useAuth } from '../../context/auth.js';
 import { useMemo, useState } from 'react';
 import { api } from '../../api/client.js';
 import { Badge, PageHeader, Table } from '../../components/ui.jsx';
@@ -13,6 +15,7 @@ const formatDate = (date) => new Intl.DateTimeFormat(undefined, { timeZone: 'UTC
 const formatTime = (value) => value ? new Intl.DateTimeFormat(undefined, { timeZone: 'Asia/Kuala_Lumpur', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(/(?:Z|[+-]\d{2}:\d{2})$/i.test(value) ? value : `${wallTime(value)}+08:00`)) : '—';
 
 export default function BookingsAdminPage() {
+  const { user } = useAuth();
   const [bookings, setBookings, loading] = useApi('/bookings');
   const [durations, setDurations] = useState({});
   const [actionError, setActionError] = useState('');
@@ -45,7 +48,7 @@ export default function BookingsAdminPage() {
       <div className="card-head"><div><h2>My service timetable</h2><p className="muted">Confirmed appointments are assigned to the staff member who accepts them.</p></div><div className="booking-week-actions"><button className="btn btn-ghost btn-sm" disabled={weekOffset === 0} onClick={() => setWeekOffset((offset) => Math.max(0, offset - 1))}>Previous</button><button className="btn btn-ghost btn-sm" onClick={() => setWeekOffset((offset) => offset + 1)}>Next week</button></div></div>
       <div className="table-wrap booking-schedule-wrap"><table className="booking-schedule"><thead><tr><th scope="col">Time</th>{dates.map((date) => <th key={dateKey(date)} scope="col" className={date.getUTCDay() === 0 ? 'booking-closed' : ''}>{formatDate(date)}{date.getUTCDay() === 0 && <small>Closed</small>}</th>)}</tr></thead><tbody>{HOURS.map((hour) => <tr key={hour}><th scope="row">{pad(hour)}:00</th>{dates.map((date) => {
         const slotBookings = confirmed.filter((booking) => datePart(booking.scheduled_at) === dateKey(date) && hourPart(booking.scheduled_at) === hour);
-        return <td key={dateKey(date)} className={date.getUTCDay() === 0 ? 'booking-closed' : ''}>{slotBookings.map((booking) => <div className="booking-calendar-entry" key={booking.id}><strong>{booking.customer_name}</strong><span>{booking.bike_model}</span><small>{booking.service_type} · {booking.duration_minutes} min</small><small>BK-{booking.id}</small></div>)}</td>;
+        return <td key={dateKey(date)} className={date.getUTCDay() === 0 ? 'booking-closed' : ''}>{slotBookings.map((booking) => <div className="booking-calendar-entry" key={booking.id}><strong>{booking.customer_name}</strong><span>{booking.bike_model}</span><small>{booking.service_type} · {booking.duration_minutes} min</small><small>BK-{booking.id}</small>{booking.service_type === 'Trade-in inspection' && <Link to="/admin/trade-ins">Inspection desk →</Link>}</div>)}</td>;
       })}</tr>)}</tbody></table></div>
     </section>
 
@@ -58,7 +61,7 @@ export default function BookingsAdminPage() {
         { key: 'bike', label: 'Motorcycle', render: (row) => <>{row.bike_model}{row.bike_year ? ` · ${row.bike_year}` : ''}{row.registration_no ? <small className="muted" style={{ display: 'block' }}>{row.registration_no}</small> : null}</> },
         { key: 'service', label: 'Requested work', render: (row) => <><strong>{row.service_type}</strong><small className="muted" style={{ display: 'block', maxWidth: 250 }}>{row.description}</small></> },
         { key: 'deposit', label: 'Deposit', render: (row) => Number(row.deposit_amount) > 0 ? `RM ${Number(row.deposit_amount).toFixed(2)} · ${row.deposit_status}` : 'Free installation' },
-        { key: 'actions', label: 'Duration and decision', render: (row) => <div className="booking-admin-actions"><label className="field">Estimated duration<select value={durations[row.id] ?? 60} onChange={(event) => setDurations((current) => ({ ...current, [row.id]: event.target.value }))}><option value={30}>30 min</option><option value={60}>1 hour</option><option value={90}>1.5 hours</option><option value={120}>2 hours</option><option value={180}>3 hours</option></select></label><button className="btn btn-sm" onClick={() => decide(row, 'CONFIRMED')}>Accept & lock slot</button><button className="btn btn-danger btn-sm" onClick={() => decide(row, 'REJECTED')}>Reject</button></div> },
+        { key: 'actions', label: 'Duration and decision', render: (row) => <div className="booking-admin-actions"><label className="field">Estimated duration<select value={durations[row.id] ?? 60} onChange={(event) => setDurations((current) => ({ ...current, [row.id]: event.target.value }))}><option value={30}>30 min</option><option value={60}>1 hour</option><option value={90}>1.5 hours</option><option value={120}>2 hours</option><option value={180}>3 hours</option></select></label><button disabled={row.service_type === 'Trade-in inspection' && user.role_id !== ROLE.STAFF} className="btn btn-sm" onClick={() => decide(row, 'CONFIRMED')}>Accept & lock slot</button><button className="btn btn-danger btn-sm" onClick={() => decide(row, 'REJECTED')}>Reject</button></div> },
       ]} rows={pending} />}
     </section>
   </>;

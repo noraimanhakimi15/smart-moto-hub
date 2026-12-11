@@ -77,6 +77,7 @@ export default function LoginPage() {
           <Field label="Email"><input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" /></Field>
           {isRegistering && <Field label="Phone (optional)"><input value={phone} onChange={(e) => setPhone(e.target.value)} /></Field>}
           <Field label="Password"><input type="password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" autoComplete={isRegistering ? 'new-password' : 'current-password'} /></Field>
+          {!isRegistering && <Link className="link-btn" to="/forgot-password">Forgot password?</Link>}
           {error && <span className="badge badge-red">{error}</span>}
           <button className="btn btn-block" type="submit" disabled={busy}>{busy ? 'Please wait…' : isRegistering ? 'Create account' : 'Log in'}</button>
           <p className="muted center" style={{ margin: 0 }}>

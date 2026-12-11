@@ -1,5 +1,5 @@
 from flask import Blueprint, current_app, jsonify, request
-from flask_jwt_extended import get_jwt, jwt_required, verify_jwt_in_request
+from flask_jwt_extended import get_jwt, jwt_required
 import re
 import json
 import os
@@ -7,9 +7,9 @@ import urllib.error
 import urllib.request
 from sqlalchemy import or_
 
-from ..extensions import db
+from ..extensions import db, limiter
 from ..models import ChatLog, FAQ, MotorcycleModel, Product, ProductCompatibility
-from ..utils import current_user_id, record_audit, register_crud, role_required, to_dict
+from ..utils import catalogue_product, current_user_id, record_audit, register_crud, role_required, to_dict
 
 bp = Blueprint("m4_chatbot", __name__, url_prefix="/api")
 
@@ -124,9 +124,11 @@ def chat_history():
     return jsonify([to_dict(row) for row in rows])
 
 @bp.post("/chatbot/ask")
+@limiter.limit("20 per minute; 120 per hour")
+@jwt_required(optional=True)
 def ask():
     data = request.get_json(silent=True) or {}
-    question = (data.get("message") or "").strip()
+    question = data["message"].strip() if isinstance(data.get("message"), str) else ""
     if not question or len(question) > 1000:
         return jsonify(error="Enter a question of 1-1000 characters"), 400
 
@@ -175,15 +177,11 @@ def ask():
         recommended = []
         provider = "Gemini unavailable · catalogue fallback" if os.getenv("GEMINI_API_KEY", "").strip() else "Catalogue and FAQ search"
 
-    try:
-        verify_jwt_in_request(optional=True)
-        user_id = current_user_id()
-    except Exception:
-        user_id = None
+    user_id = current_user_id()
     log = ChatLog(user_id=user_id, motorcycle_model_id=model.id if model else None, question=question, response_text=reply, recommended_product_ids=recommended)
     db.session.add(log)
     db.session.commit()
-    return jsonify(reply=reply, products=[to_dict(product) for product in products], chat_log_id=log.id, provider=provider)
+    return jsonify(reply=reply, products=[catalogue_product(product) for product in products], chat_log_id=log.id, provider=provider)
 
 @bp.put("/chat-logs/<int:log_id>")
 @role_required("manager")

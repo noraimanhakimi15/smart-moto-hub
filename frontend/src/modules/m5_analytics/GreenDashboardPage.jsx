@@ -12,7 +12,6 @@ export default function GreenDashboardPage() {
   const [batches] = useApi('/batch-orders');
   const [tradeIns] = useApi('/trade-ins');
   const [factors, setFactors] = useApi('/emission-factors');
-  const [invoices] = useApi('/e-invoices');
   const [orders] = useApi('/orders');
   const [analytics] = useApi('/analytics/summary');
   const [insightOpen, setInsightOpen] = useState(true);
@@ -23,8 +22,8 @@ export default function GreenDashboardPage() {
   const tripsSaved = batches.filter((b) => b.status === 'APPROVED').reduce((s, b) => s + (b.separate_trips - b.batched_trips), 0);
   const co2Trips = tripsSaved * tripFactor;
   const metalKg = tradeIns.reduce((s, t) => s + t.weight_kg, 0);
-  const validInvoices = invoices.filter((invoice) => !invoice.status?.startsWith('VOID'));
-  const paperG = validInvoices.length * paperFactor;
+  const receipts = orders.filter(order => !['CANCELLED', 'PENDING'].includes(order.status));
+  const paperG = receipts.length * paperFactor;
   const deliveryCostSaved = tripsSaved * deliveryCostFactor;
 
   const monthly = (analytics.revenue_by_month ?? []).slice(-4).map((item) => ({
@@ -44,7 +43,7 @@ export default function GreenDashboardPage() {
         <StatCard label="CO₂e avoided (delivery)" value={`${co2Trips.toFixed(1)} kg`} hint={`${tripsSaved} trip${tripsSaved === 1 ? "" : "s"} saved`} tone="green" />
         <StatCard label="Delivery cost saved" value={rm(deliveryCostSaved)} hint={`${rm(deliveryCostFactor)} / trip assumption`} tone="green" />
         <StatCard label="Metal recycled" value={`${metalKg.toFixed(1)} kg`} hint={`${tradeIns.length} trade-ins`} tone="blue" />
-        <StatCard label="Paper saved" value={`${paperG.toFixed(1)} g`} hint={`${validInvoices.length} valid demo invoices`} tone="accent" />
+        <StatCard label="Paper saved" value={`${paperG.toFixed(1)} g`} hint={`${receipts.length} paid receipts`} tone="accent" />
       </div>
 
       <div className="grid grid-2-1 mb">

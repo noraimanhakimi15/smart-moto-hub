@@ -29,8 +29,9 @@ export function CartProvider({ children }) {
     return target ? prev.filter((item) => item.key !== target.key) : prev;
   });
   const clear = () => setItems([]);
-  const total = items.reduce((s, i) => s + i.product.selling_price * i.quantity, 0);
+  const unitPrice = (product) => Number(product.promo_price) > 0 && Number(product.promo_price) < Number(product.selling_price) ? Number(product.promo_price) : Number(product.selling_price);
+  const total = items.reduce((s, i) => s + unitPrice(i.product) * i.quantity, 0);
 
-  return <CartContext.Provider value={{ items, add, setQty, remove, clear, total }}>{children}</CartContext.Provider>;
+  return <CartContext.Provider value={{ items, add, setQty, remove, clear, total, unitPrice }}>{children}</CartContext.Provider>;
 }
 

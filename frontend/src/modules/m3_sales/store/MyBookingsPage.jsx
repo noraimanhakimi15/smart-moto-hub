@@ -1,3 +1,4 @@
+import ReplacementDesk from '../../m5_analytics/ReplacementDesk.jsx';
 import { Link } from 'react-router-dom';
 import { Badge, Card, Table } from '../../../components/ui.jsx';
 import { useApi } from '../../../hooks/useApi.js';
@@ -9,6 +10,7 @@ export default function MyBookingsPage() {
   const [bookings, , loading] = useApi('/bookings');
   return <>
     <header className="page-header"><div><span className="module-tag">Customer account</span><h1>My bookings</h1><p className="muted">Track your booking requests and confirmed service times.</p></div><Link className="btn" to="/shop/book">Book a service</Link></header>
+    <ReplacementDesk />
     <Card title="Booking history">
       {loading ? <p className="muted">Loading your bookings…</p> : <Table empty="You haven’t made a booking yet." columns={[
         { key: 'id', label: 'Reference', render: (row) => <span className="mono">BK-{row.id}</span> },

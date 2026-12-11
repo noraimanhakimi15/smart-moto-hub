@@ -1,11 +1,13 @@
 from flask import Blueprint, jsonify, request
 
+from flask_jwt_extended import get_jwt, jwt_required
+
 from ..extensions import db
 from ..models import (
     Category, MotorcycleModel, Product, ProductCompatibility,
     StockMovement, Supplier,
 )
-from ..utils import current_user_id, notify_roles, record_audit, register_crud, role_required, to_dict
+from ..utils import catalogue_product, current_user_id, notify_roles, record_audit, register_crud, role_required, to_dict
 
 bp = Blueprint("m2_inventory", __name__, url_prefix="/api")
 
@@ -17,8 +19,18 @@ def ping():
 
 register_crud(bp, Category, "/categories", public_read=True, write_roles=("manager",), delete_roles=("manager",))
 register_crud(bp, Supplier, "/suppliers", read_roles=("manager", "staff", "boss"), write_roles=("manager",), delete_roles=("manager",))
-register_crud(bp, Product, "/products", public_read=True, write_roles=("manager",), delete_roles=("manager",))
-register_crud(bp, MotorcycleModel, "/motorcycle-models", public_read=True)
+
+
+@jwt_required(optional=True)
+def list_products():
+    internal = get_jwt().get("role") in {"manager", "admin", "staff", "boss"}
+    query = Product.query if internal else Product.query.filter_by(is_active=True)
+    serialize = to_dict if internal else catalogue_product
+    return jsonify([serialize(row) for row in query.order_by(Product.id).limit(1000)])
+
+
+register_crud(bp, Product, "/products", list_handler=list_products, public_read=True, write_roles=("manager",), delete_roles=("manager",))
+register_crud(bp, MotorcycleModel, "/motorcycle-models", public_read=True, write_roles=("manager",))
 
 
 @bp.get("/product-compatibility")
@@ -55,14 +67,14 @@ def replace_compatibility(product_id):
 
 
 @bp.get("/stock-movements")
-@role_required("manager", "staff", "boss")
+@role_required("manager", "boss")
 def list_stock_movements():
     rows = StockMovement.query.order_by(StockMovement.id).limit(1000).all()
     return jsonify([to_dict(row) for row in rows])
 
 
 @bp.post("/stock-movements")
-@role_required("manager", "staff")
+@role_required("manager")
 def create_stock_movement():
     data = request.get_json(silent=True) or {}
     try:

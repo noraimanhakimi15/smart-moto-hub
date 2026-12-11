@@ -1,29 +1,59 @@
-import { useState } from 'react';
+import InvoiceRequest from '../InvoiceRequest.jsx';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Card, Field } from '../../../components/ui.jsx';
 import { rm } from '../../../hooks/useApi.js';
 import { useCart } from '../../../context/cart.js';
 import { useAuth } from '../../../context/auth.js';
+import { ROLE } from '../../../context/auth.js';
 import { api } from '../../../api/client.js';
 
 // MODULE 3 — Cart + checkout. Flask creates a pending order and simulates payment.
 const BANKS = ['Maybank2u', 'CIMB Clicks', 'Bank Islam', 'RHB Now', 'Public Bank', 'BSN'];
 
 export default function CartPage() {
-  const { items, setQty, remove, clear, total } = useCart();
+  const { items, setQty, remove, clear, total, unitPrice } = useCart();
   const { user } = useAuth();
   const nav = useNavigate();
   const [step, setStep] = useState('cart'); // cart -> pay -> done
   const [bank, setBank] = useState('');
   const [delivery, setDelivery] = useState('PICKUP');
   const [address, setAddress] = useState({ line1: '', line2: '', city: '', state: '', postcode: '', phone: user?.phone ?? '' });
+  const [wallet, setWallet] = useState(null);
+  const [pointsInput, setPointsInput] = useState('');
+  const maxPoints = Math.max(0, Math.min(wallet ?? 0, Math.round(total * 100)));
+  const redeem = Number(pointsInput);
+  const invalidPoints = !Number.isSafeInteger(redeem) || redeem < 0 || redeem > maxPoints;
+  const [savedAddresses, setSavedAddresses] = useState([]);
   const [orderId, setOrderId] = useState(null);
   const [pendingOrderId, setPendingOrderId] = useState(null);
+  const [buyer, setBuyer] = useState(null);
+  const missingBuyer = buyer && (!buyer.name.trim() || !buyer.tin.trim());
   const [busy, setBusy] = useState(false);
   const [checkoutError, setCheckoutError] = useState('');
   const shippingFee = delivery === 'COURIER' ? 10 : 0;
+  const due = (Math.round(total * 100) + shippingFee * 100 - (invalidPoints ? 0 : redeem)) / 100;
+  useEffect(() => {
+    if (user?.role_id !== ROLE.CUSTOMER || step !== 'cart') return;
+    let active = true;
+    api.get('/users/me/points').then(data => { if (active) setWallet(Number(data.balance ?? 0)); })
+      .catch(() => { if (active) setWallet(null); });
+    return () => { active = false; };
+  }, [user?.id, user?.role_id, step]);
   const addressComplete = address.line1.trim().length >= 5 && address.city.trim() && address.state && /^\d{5}$/.test(address.postcode.trim()) && address.phone.trim();
   const shippingAddress = [address.line1, address.line2, `${address.postcode} ${address.city}`, address.state].map((part) => part.trim()).filter(Boolean).join(', ');
+
+  useEffect(() => {
+    if (user?.role_id !== ROLE.CUSTOMER) return undefined;
+    let active = true;
+    api.get('/users/me/addresses').then((rows) => {
+      if (!active || !Array.isArray(rows)) return;
+      setSavedAddresses(rows);
+      const preferred = rows.find((row) => row.is_default) ?? rows[0];
+      if (preferred) setAddress({ line1: preferred.address_line, line2: '', city: preferred.city, state: preferred.state, postcode: preferred.postcode, phone: preferred.phone, recipient_name: preferred.recipient_name });
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [user?.id, user?.role_id]);
 
   const pay = async () => {
     setBusy(true);
@@ -33,14 +63,14 @@ export default function CartPage() {
       if (!checkoutOrderId) {
         if (delivery === 'COURIER' && !addressComplete) throw new Error('Complete the delivery address and phone number before paying.');
         const order = await api.post('/orders', {
-          order_type: 'ONLINE', delivery_method: delivery, payment_method: 'FPX',
+          order_type: 'ONLINE', redeemed_points: redeem, invoice_request: buyer, delivery_method: delivery, payment_method: 'FPX',
           ...(delivery === 'COURIER' ? { shipping_address: shippingAddress, shipping_phone: address.phone.trim() } : {}),
           items: items.map((i) => ({ product_id: i.product.id, quantity: i.quantity, selected_options: i.selected_options })),
         });
         checkoutOrderId = order.id;
         setPendingOrderId(checkoutOrderId);
       }
-      await api.post(`/orders/${checkoutOrderId}/simulate-payment`, { bank });
+      await api.post(`/orders/${checkoutOrderId}/simulate-payment`, { bank: due === 0 ? 'POINTS' : bank });
       setOrderId(checkoutOrderId);
       setPendingOrderId(null);
       clear();
@@ -72,10 +102,12 @@ export default function CartPage() {
     <Card className="center" title="">
       <div style={{ fontSize: 44 }}>✅</div>
       <h1>Demo payment complete</h1>
-      <p className="muted">Simulated FPX payment via {bank} is confirmed. Your order is now processing while the seller prepares it. For courier delivery, check My Orders for the tracking number after the seller ships it. No live bank charge or LHDN submission occurred.</p>
+      <p className="muted">{bank ? `Simulated payment via ${bank} is confirmed.` : 'Payment with points is confirmed.'} Your order is now processing while the seller prepares it. {delivery === 'PICKUP' ? 'Check your inbox for the ready-for-pickup notice before coming to the shop.' : 'Check My Orders for the tracking number after the seller ships it.'} No live bank charge or LHDN submission occurred.</p>
       <p className="mono">Order ref: ORD-{orderId}</p>
       <div style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
-        <Link to="/shop/orders" className="btn">View my orders</Link>
+        <Link className="btn" to={`/shop/book?trade=1&order=${orderId}`}>Book trade-in inspection</Link>
+        <Link to={`/shop/receipts/${orderId}`} className="btn">View receipt</Link>
+        <Link to="/shop/orders" className="btn btn-ghost">View my orders</Link>
         <Link to="/shop" className="btn btn-ghost">Continue shopping</Link>
       </div>
     </Card>
@@ -89,16 +121,16 @@ export default function CartPage() {
         {checkoutError && <p className="booking-error" role="alert">{checkoutError}</p>}
         {step === 'cart' && items.map((i) => (
           <div key={i.key} className="cart-line">
-            <div><strong>{i.product.name}</strong><div className="muted">{Object.entries(i.selected_options ?? {}).map(([key, value]) => `${key}: ${value}`).join(' · ') || 'Standard option'}</div><div className="muted">{rm(i.product.selling_price)} each</div></div>
+            <div><strong>{i.product.name}</strong><div className="muted">{Object.entries(i.selected_options ?? {}).map(([key, value]) => `${key}: ${value}`).join(' · ') || 'Standard option'}</div><div className="muted">{rm(unitPrice(i.product))} each{unitPrice(i.product) < Number(i.product.selling_price) && <s className="product-old-price">{rm(i.product.selling_price)}</s>}</div></div>
             <div className="qty">
               <button onClick={() => (i.quantity === 1 ? remove(i.key) : setQty(i.key, i.quantity - 1))}>−</button>
               <span>{i.quantity}</span>
               <button onClick={() => setQty(i.key, i.quantity + 1)}>+</button>
             </div>
-            <strong>{rm(i.product.selling_price * i.quantity)}</strong>
+            <strong>{rm(unitPrice(i.product) * i.quantity)}</strong>
           </div>
         ))}
-        {step === 'pay' && (
+        {step === 'pay' && due > 0 && (
           <>
             <p className="muted" style={{ marginTop: 0 }}>Choose a bank to simulate a successful FPX sandbox payment.</p>
             <div className="pay-methods">
@@ -117,21 +149,31 @@ export default function CartPage() {
         </Field>
         {delivery === 'COURIER' && <div className="checkout-address">
           <h3>Delivery address</h3>
+          {savedAddresses.length > 0 && <Field label="Use a saved address"><select disabled={step !== 'cart'} value="" onChange={(e) => { const selected = savedAddresses.find((row) => row.id === Number(e.target.value)); if (selected) setAddress({ line1: selected.address_line, line2: '', city: selected.city, state: selected.state, postcode: selected.postcode, phone: selected.phone, recipient_name: selected.recipient_name }); }}><option value="">Choose an address…</option>{savedAddresses.map((row) => <option key={row.id} value={row.id}>{row.label}{row.is_default ? ' · Default' : ''} — {row.postcode} {row.city}</option>)}</select></Field>}
           <Field label="Address line 1 *"><input required disabled={step !== 'cart'} autoComplete="address-line1" value={address.line1} onChange={(e) => setAddress({ ...address, line1: e.target.value })} placeholder="House or unit number, street" /></Field>
           <Field label="Address line 2"><input disabled={step !== 'cart'} autoComplete="address-line2" value={address.line2} onChange={(e) => setAddress({ ...address, line2: e.target.value })} placeholder="Apartment, building, area (optional)" /></Field>
           <div className="form-grid"><Field label="Postcode *"><input required disabled={step !== 'cart'} inputMode="numeric" autoComplete="postal-code" maxLength={5} pattern="\d{5}" value={address.postcode} onChange={(e) => setAddress({ ...address, postcode: e.target.value.replace(/\D/g, '').slice(0, 5) })} /></Field><Field label="City *"><input required disabled={step !== 'cart'} autoComplete="address-level2" value={address.city} onChange={(e) => setAddress({ ...address, city: e.target.value })} /></Field></div>
           <Field label="State *"><select required disabled={step !== 'cart'} autoComplete="address-level1" value={address.state} onChange={(e) => setAddress({ ...address, state: e.target.value })}><option value="">Select state</option>{['Johor', 'Kedah', 'Kelantan', 'Kuala Lumpur', 'Labuan', 'Melaka', 'Negeri Sembilan', 'Pahang', 'Penang', 'Perak', 'Perlis', 'Putrajaya', 'Sabah', 'Sarawak', 'Selangor', 'Terengganu'].map((state) => <option key={state}>{state}</option>)}</select></Field>
           <Field label="Contact phone *"><input required disabled={step !== 'cart'} autoComplete="tel" type="tel" value={address.phone} onChange={(e) => setAddress({ ...address, phone: e.target.value })} /></Field>
         </div>}
+        {step === 'cart' && <InvoiceRequest buyer={buyer} setBuyer={setBuyer} defaultName={user?.full_name} />}
+        {user?.role_id === ROLE.CUSTOMER && step === 'cart' && <fieldset className="invoice-request">
+          <legend>X-One points</legend><small>{wallet === null ? 'Balance unavailable' : `${wallet} points in your account`} · 100 points = RM 1</small>
+          <Field label="Points to use"><input type="number" min="0" step="1" max={maxPoints} value={pointsInput} placeholder="0"
+            disabled={wallet === null} onChange={e => setPointsInput(e.target.value)} /></Field>
+          <button className="btn btn-ghost" disabled={!maxPoints} onClick={() => setPointsInput(String(maxPoints))}>Use maximum ({maxPoints})</button>
+          {invalidPoints && <span role="alert">Choose between 0 and {maxPoints} whole points.</span>}
+        </fieldset>}
         <div className="totals">
           <div><span className="muted">Items</span><span>{rm(total)}</span></div>
           <div><span className="muted">Delivery</span><span>{rm(shippingFee)}</span></div>
-          <div className="grand"><span>Total</span><span>{rm(total + shippingFee)}</span></div>
+          {redeem > 0 && !invalidPoints && <div><span>Points discount ({redeem} pts)</span><span>−{rm(redeem / 100)}</span></div>}
+          <div className="grand"><span>Total</span><span>{rm(due)}</span></div>
         </div>
         {!user && <p className="badge badge-amber">Log in to check out</p>}
         {step === 'cart'
-          ? <button className="btn btn-block" disabled={!user || (delivery === 'COURIER' && !addressComplete)} onClick={() => setStep('pay')}>Continue to payment</button>
-          : <><button className="btn btn-block" disabled={!bank || busy} onClick={pay}>{busy ? 'Processing…' : `Simulate FPX payment ${rm(total + shippingFee)}`}</button>
+          ? <button className="btn btn-block" disabled={invalidPoints || missingBuyer || !user || (delivery === 'COURIER' && !addressComplete)} onClick={() => setStep('pay')}>Continue to payment</button>
+          : <><button className="btn btn-block" disabled={(due > 0 && !bank) || busy} onClick={pay}>{busy ? 'Processing…' : due === 0 ? 'Confirm points payment' : `Simulate FPX payment ${rm(due)}`}</button>
               <button className="btn btn-ghost btn-block" style={{ marginTop: 8 }} disabled={busy} onClick={backToCart}>Back to cart</button></>}
         {!user && <button className="btn btn-ghost btn-block" style={{ marginTop: 8 }} onClick={() => nav('/login')}>Log in</button>}
       </Card>

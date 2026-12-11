@@ -5,6 +5,7 @@ import { useAuth, ROLE } from './context/auth.js';
 import { CartProvider } from './context/CartContext.jsx';
 import { AdminLayout, StoreLayout } from './components/Layout.jsx';
 
+import PasswordRecoveryPage from './pages/PasswordRecoveryPage.jsx';
 import LoginPage from './pages/LoginPage.jsx';
 import DashboardPage from './pages/DashboardPage.jsx';
 // Module 1
@@ -19,6 +20,7 @@ import SuppliersPage from './modules/m2_inventory/SuppliersPage.jsx';
 import POSPage from './modules/m3_sales/POSPage.jsx';
 import OrdersPage from './modules/m3_sales/OrdersPage.jsx';
 import ReturnsAdminPage from './modules/m3_sales/ReturnsAdminPage.jsx';
+import ReceiptPage from './modules/m3_sales/ReceiptPage.jsx';
 import EInvoicesPage from './modules/m3_sales/EInvoicesPage.jsx';
 import InvoiceViewPage from './modules/m3_sales/InvoiceViewPage.jsx';
 import SalesReportPage from './modules/m3_sales/SalesReportPage.jsx';
@@ -29,6 +31,7 @@ import MyOrdersPage from './modules/m3_sales/store/MyOrdersPage.jsx';
 import MyReturnsPage from './modules/m3_sales/store/MyReturnsPage.jsx';
 import BookingPage from './modules/m3_sales/store/BookingPage.jsx';
 import MyBookingsPage from './modules/m3_sales/store/MyBookingsPage.jsx';
+import AccountPage from './modules/m3_sales/store/AccountPage.jsx';
 // Module 4
 import ConsultAdminPage from './modules/m4_chatbot/ConsultAdminPage.jsx';
 // Module 5
@@ -48,6 +51,11 @@ const STAFF = [ROLE.MANAGER, ROLE.STAFF];
 const MANAGER = [ROLE.MANAGER];
 const BOSS_REPORTS = [ROLE.MANAGER, ROLE.BOSS];
 const BUSINESS_VIEW = [ROLE.MANAGER, ROLE.STAFF, ROLE.BOSS];
+
+function PosWorkspace() {
+  const { user } = useAuth();
+  return user.role_id === ROLE.MANAGER ? <OrdersPage posReview /> : <POSPage />;
+}
 
 function ApiErrorBanner() {
   const [message, setMessage] = useState('');
@@ -71,23 +79,27 @@ export default function App() {
         <ApiErrorBanner />
         <HashRouter>
           <Routes>
+            <Route path="/forgot-password" element={<PasswordRecoveryPage key="request" />} />
+            <Route path="/reset-password" element={<PasswordRecoveryPage key="reset" reset />} />
             <Route path="/login" element={<LoginPage />} />
 
             <Route path="/admin" element={<RequireRole roles={BUSINESS_VIEW}><AdminLayout /></RequireRole>}>
               <Route index element={<DashboardPage />} />
               <Route path="users" element={<RequireRole roles={MANAGER}><UsersPage /></RequireRole>} />
-              <Route path="audit-log" element={<RequireRole roles={BOSS_REPORTS}><AuditLogPage /></RequireRole>} />
+              <Route path="audit-log" element={<RequireRole roles={MANAGER}><AuditLogPage /></RequireRole>} />
               <Route path="inbox" element={<InboxPage />} />
-              <Route path="products" element={<RequireRole roles={STAFF}><ProductsPage /></RequireRole>} />
-              <Route path="stock-movements" element={<RequireRole roles={STAFF}><StockMovementsPage /></RequireRole>} />
+              <Route path="products" element={<RequireRole roles={MANAGER}><ProductsPage /></RequireRole>} />
+              <Route path="stock-movements" element={<RequireRole roles={MANAGER}><StockMovementsPage /></RequireRole>} />
               <Route path="suppliers" element={<RequireRole roles={MANAGER}><SuppliersPage /></RequireRole>} />
-              <Route path="pos" element={<RequireRole roles={STAFF}><POSPage /></RequireRole>} />
+              <Route path="pos" element={<RequireRole roles={STAFF}><PosWorkspace /></RequireRole>} />
               <Route path="orders" element={<RequireRole roles={STAFF}><OrdersPage /></RequireRole>} />
               <Route path="returns" element={<RequireRole roles={STAFF}><ReturnsAdminPage /></RequireRole>} />
               <Route path="bookings" element={<RequireRole roles={STAFF}><BookingsAdminPage /></RequireRole>} />
+              <Route path="receipts" element={<RequireRole roles={STAFF}><EInvoicesPage /></RequireRole>} />
+              <Route path="receipts/:id" element={<RequireRole roles={STAFF}><ReceiptPage /></RequireRole>} />
               <Route path="e-invoices" element={<RequireRole roles={STAFF}><EInvoicesPage /></RequireRole>} />
               <Route path="e-invoices/:id" element={<RequireRole roles={STAFF}><InvoiceViewPage /></RequireRole>} />
-              <Route path="sales-report" element={<RequireRole roles={BOSS_REPORTS}><SalesReportPage /></RequireRole>} />
+              <Route path="sales-report" element={<RequireRole roles={BUSINESS_VIEW}><SalesReportPage /></RequireRole>} />
               <Route path="consultation" element={<RequireRole roles={MANAGER}><ConsultAdminPage /></RequireRole>} />
               <Route path="green" element={<RequireRole roles={BOSS_REPORTS}><GreenDashboardPage /></RequireRole>} />
               <Route path="batching" element={<RequireRole roles={MANAGER}><BatchingPage /></RequireRole>} />
@@ -100,8 +112,10 @@ export default function App() {
               <Route path="orders" element={<RequireRole roles={[ROLE.CUSTOMER]}><MyOrdersPage /></RequireRole>} />
               <Route path="returns" element={<RequireRole roles={[ROLE.CUSTOMER]}><MyReturnsPage /></RequireRole>} />
               <Route path="bookings" element={<RequireRole roles={[ROLE.CUSTOMER]}><MyBookingsPage /></RequireRole>} />
+              <Route path="account" element={<RequireRole roles={[ROLE.CUSTOMER]}><AccountPage /></RequireRole>} />
               <Route path="inbox" element={<RequireRole roles={[ROLE.CUSTOMER]}><InboxPage /></RequireRole>} />
               <Route path="book" element={<RequireRole roles={[ROLE.CUSTOMER]}><BookingPage /></RequireRole>} />
+              <Route path="receipts/:id" element={<RequireRole roles={[ROLE.CUSTOMER]}><ReceiptPage /></RequireRole>} />
               <Route path="invoices/:id" element={<RequireRole roles={[ROLE.CUSTOMER]}><InvoiceViewPage /></RequireRole>} />
             </Route>
 

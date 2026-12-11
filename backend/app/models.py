@@ -2,6 +2,7 @@
 module folder (or appends here after telling the group)."""
 from .extensions import db
 from sqlalchemy.sql import func
+from sqlalchemy.dialects import mysql
 
 
 class Role(db.Model):
@@ -43,8 +44,32 @@ class User(db.Model):
         }
 
 
+class CustomerAddress(db.Model):
+    __tablename__ = "customer_addresses"
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    label = db.Column(db.String(40), nullable=False, default="Home")
+    recipient_name = db.Column(db.String(100), nullable=False)
+    phone = db.Column(db.String(20), nullable=False)
+    address_line = db.Column(db.String(255), nullable=False)
+    city = db.Column(db.String(80), nullable=False)
+    state = db.Column(db.String(80), nullable=False)
+    postcode = db.Column(db.String(12), nullable=False)
+    is_default = db.Column(db.Boolean, nullable=False, default=False)
+    created_at = db.Column(db.DateTime, nullable=False, server_default=func.now())
+
+
+class LoyaltyTransaction(db.Model):
+    __tablename__ = "loyalty_transactions"
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    points = db.Column(db.Integer, nullable=False)
+    reason = db.Column(db.String(120), nullable=False)
+    reference = db.Column(db.String(80), unique=True)
+    created_at = db.Column(db.DateTime, nullable=False, server_default=func.now())
+
+
 # Module 2: shared inventory and compatibility tables.
-from sqlalchemy.dialects import mysql
 
 
 class Category(db.Model):
@@ -83,6 +108,9 @@ class Product(db.Model):
     variant_options = db.Column(db.JSON, nullable=False, default=dict)
     variant_group = db.Column(db.String(80), index=True)
     variant_label = db.Column(db.String(100))
+    is_featured = db.Column(db.Boolean, nullable=False, default=False)
+    is_new_arrival = db.Column(db.Boolean, nullable=False, default=False)
+    promo_price = db.Column(db.Numeric(10, 2))
     is_active = db.Column(db.Boolean, nullable=False, default=True)
     created_at = db.Column(db.DateTime, nullable=False, server_default=func.now())
     updated_at = db.Column(db.DateTime, nullable=False, server_default=func.now(), onupdate=func.now())
@@ -130,6 +158,7 @@ class SalesOrder(db.Model):
     tracking_number = db.Column(db.String(100))
     shipped_at = db.Column(db.DateTime)
     delivered_at = db.Column(db.DateTime)
+    redeemed_points = db.Column(mysql.INTEGER(unsigned=True), nullable=False, default=0)
     total_amount = db.Column(db.Numeric(10, 2), nullable=False, default=0)
     created_at = db.Column(db.DateTime, nullable=False, server_default=func.now())
 
@@ -255,6 +284,11 @@ class TradeIn(db.Model):
     material = db.Column(db.String(60), nullable=False)
     weight_kg = db.Column(db.Numeric(10, 2), nullable=False)
     customer_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("users.id", ondelete="SET NULL"))
+    item_condition = db.Column(db.String(30), nullable=False, default="UNKNOWN")
+    status = db.Column(db.String(30), nullable=False, default="ASSESSED")
+    resale_price = db.Column(db.Numeric(10, 2))
+    points_awarded = db.Column(db.Integer, nullable=False, default=0)
+    inspection_notes = db.Column(db.String(1000))
     created_at = db.Column(db.Date, nullable=False, server_default=func.current_date())
 
 
@@ -276,3 +310,24 @@ class EmissionFactor(db.Model):
     unit = db.Column(db.String(40), nullable=False)
     value = db.Column(db.Numeric(10, 3), nullable=False)
     source = db.Column(db.String(255))
+
+
+class ReplacementInspection(db.Model):
+    __tablename__ = "replacement_inspections"
+    booking_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("service_bookings.id"), primary_key=True, autoincrement=False)
+    order_item_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("order_items.id"), nullable=False, index=True)
+    part_name = db.Column(db.String(150), nullable=False)
+    outcome = db.Column(db.String(20))
+    notes = db.Column(db.String(1000))
+    points = db.Column(db.Integer, nullable=False, default=0)
+    listing_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("products.id"), unique=True)
+
+
+class CustomerPasswordReset(db.Model):
+    __tablename__ = "customer_password_resets"
+    user_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, autoincrement=False)
+    token_digest = db.Column(db.String(64), unique=True)
+    credential_digest = db.Column(db.String(64))
+    requested_at = db.Column(db.DateTime, nullable=False)
+    expires_at = db.Column(db.DateTime, nullable=False)
+    session_version = db.Column(db.Integer, nullable=False, default=0)

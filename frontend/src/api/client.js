@@ -7,6 +7,7 @@ import * as mock from '../data/mock.js';
 export const USE_MOCK = import.meta.env.VITE_USE_MOCK === 'true';
 const BASE = import.meta.env.VITE_API_BASE ?? '/api';
 let mockBookings = [];
+const mockInvoices = [...mock.e_invoices];
 let mockOrders = [...mock.orders];
 let mockOrderItems = [...mock.order_items];
 let mockChatHistory = [];
@@ -54,7 +55,7 @@ const mockMap = {
   '/orders': mock.orders,
   '/bookings': mockBookings,
   '/order-items': mock.order_items,
-  '/e-invoices': mock.e_invoices,
+  '/e-invoices': mockInvoices,
   '/faqs': mock.faqs,
   '/chat-logs': mock.chat_logs,
   '/trade-ins': mock.trade_ins,
@@ -62,10 +63,82 @@ const mockMap = {
   '/emission-factors': mock.emission_factors,
 };
 
+function mockMonthlyTarget() {
+  const now = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 19);
+  const month = now.slice(0, 7);
+  const start = month + '-01T00:00:00';
+  const previousEnd = new Date(Date.parse(start + 'Z') - 1).toISOString();
+  const previousMonth = previousEnd.slice(0, 7);
+  const previousStart = previousMonth + '-01T00:00:00';
+  const comparable = now.slice(8, 10) > previousEnd.slice(8, 10) ? start : previousMonth + now.slice(7);
+  function activity(from, to) {
+    const inRange = date => date && date.replace(' ', 'T') >= from && date.replace(' ', 'T') < to;
+    return {
+      sales: mockOrders.filter(o => !['PENDING','CANCELLED'].includes(o.status) && inRange(o.created_at))
+        .reduce((sum,o) => sum + Number(o.total_amount), 0),
+      bookings: mockBookings.filter(b => ['CONFIRMED','COMPLETED'].includes(b.status) && inRange(b.scheduled_at)).length,
+    };
+  }
+  return { month, previous_month: previousMonth, through: now.replace('T',' '),
+    target: Number(sessionStorage.getItem('smh_demo_target_' + month)) || null,
+    current: activity(start, now), previous: activity(previousStart, comparable), previous_full: activity(previousStart, start) };
+}
+
+function mockBriefing() {
+  const low = mock.products.filter(p => p.is_active && p.stock_qty <= p.reorder_level).sort((a, b) => a.stock_qty - b.stock_qty);
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kuala_Lumpur' }).format(new Date());
+  const bookings = mockBookings.filter(b => b.status === 'CONFIRMED' && b.scheduled_at?.startsWith(day));
+  return { day, low_count: low.length, stock_watch: low.slice(0, 5).map(p => ({
+    id: p.id, name: p.name, quantity: p.stock_qty, reorder: p.reorder_level })),
+    appointments: bookings.length, booked_minutes: bookings.reduce((sum,b) => sum + Number(b.duration_minutes || 0), 0),
+    waiting_bookings: mockBookings.filter(b => b.status === 'PENDING').length,
+    packing: mockOrders.filter(o => o.order_type === 'ONLINE' && ['PAID','PROCESSING'].includes(o.status)).length,
+    uncollected: mockOrders.filter(o => o.status === 'READY_FOR_PICKUP').length,
+    open_returns: mockReturns.filter(r => ['REQUESTED','APPROVED'].includes(r.status)).length };
+}
+
+function mockReport(path) {
+  const params = new URLSearchParams(path.split('?')[1]);
+  const user = JSON.parse(sessionStorage.getItem('smh_user') || 'null');
+  const orders = mockOrders.filter(o => {
+    const day = o.created_at.slice(0, 10);
+    return (user?.role_id !== 2 || o.staff_id === user.id) &&
+      (!params.get('staff_id') || o.staff_id === Number(params.get('staff_id'))) &&
+      (!params.get('channel') || o.order_type === params.get('channel')) &&
+      (!params.get('status') || o.status === params.get('status')) &&
+      (!params.get('date_from') || day >= params.get('date_from')) &&
+      (!params.get('date_to') || day <= params.get('date_to'));
+  });
+  return { orders, items: mockOrderItems.filter(i => orders.some(o => o.id === i.order_id)),
+    products: mock.products, staff: mock.users.filter(u => u.role_id === 2) };
+}
+
+function mockReceipt(path) {
+  const id = Number(path.split('/').pop());
+  const order = mockOrders.find(row => row.id === id);
+  if (!order || ['PENDING', 'CANCELLED'].includes(order.status)) return {};
+  const items = mockOrderItems.filter(item => item.order_id === id).map(item => ({
+    name: mock.products.find(p => p.id === item.product_id)?.name, options: item.selected_options,
+    quantity: item.quantity, unit_price: item.unit_price,
+  }));
+  return { receipt_no: `R-${String(id).padStart(6, '0')}`, order_id: id, order_date: order.created_at,
+    total: order.total_amount, payment_method: order.payment_method, items };
+}
+
+function mockIssueInvoice(order) {
+  if (!order?.invoice_request || mockInvoices.some(invoice => invoice.order_id === order.id)) return;
+  mockInvoices.push({ id: order.id, order_id: order.id, invoice_no: `INV-${order.id}`,
+    buyer_name: order.invoice_request.name, buyer_tin: order.invoice_request.tin,
+    issued_at: new Date().toISOString(), status: 'ISSUED (sandbox)', tax_amount: 0, total_incl_tax: order.total_amount });
+}
+
 export const api = {
-  get: (path) => (USE_MOCK ? Promise.resolve(structuredClone(path === '/bookings' ? mockBookings : path === '/orders' ? mockOrders : path === '/order-items' ? mockOrderItems : path === '/returns' ? mockReturns : path === '/chatbot/history' ? mockChatHistory : path === '/notifications' ? mockNotifications : mockMap[path] ?? [])) : request('GET', path)),
+  get: (path) => (USE_MOCK ? Promise.resolve(structuredClone(path === '/owner/monthly-target' ? mockMonthlyTarget() : path === '/owner/briefing' ? mockBriefing() : path.startsWith('/sales-report/data?') ? mockReport(path) : path.startsWith('/receipts/') ? mockReceipt(path) : path === '/bookings' ? mockBookings : path === '/orders' ? mockOrders : path === '/order-items' ? mockOrderItems : path === '/returns' ? mockReturns : path === '/chatbot/history' ? mockChatHistory : path === '/notifications' ? mockNotifications : mockMap[path] ?? [])) : request('GET', path)),
   post: (path, body) => {
     if (!USE_MOCK) return request('POST', path, body);
+    if (path === '/users/forgot-password' || path === '/users/reset-password') {
+      return Promise.reject(new Error('Email recovery requires the live backend. This demo is using mock accounts.'));
+    }
     if (path === '/notifications/read-all') { mockNotifications = mockNotifications.map((row) => ({ ...row, read_at: row.read_at || new Date().toISOString() })); return Promise.resolve({ updated: true }); }
     const notificationRead = path.match(/^\/notifications\/(\d+)\/read$/);
     if (notificationRead) { let updated; mockNotifications = mockNotifications.map((row) => { if (Number(row.id) !== Number(notificationRead[1])) return row; updated = { ...row, read_at: new Date().toISOString() }; return updated; }); return Promise.resolve(structuredClone(updated)); }
@@ -94,6 +167,12 @@ export const api = {
       const customer = JSON.parse(sessionStorage.getItem('smh_user') || 'null');
       const row = { id: Date.now(), customer_id: customer?.id ?? null, staff_id: null, order_type: 'ONLINE', status: 'PENDING', payment_method: 'FPX_SANDBOX', total_amount: 0, delivery_method: body.delivery_method ?? 'PICKUP', shipping_address: body.shipping_address ?? null, shipping_phone: body.shipping_phone ?? null, tracking_number: null, ...body, created_at: new Date().toISOString() };
       row.total_amount = (body.items ?? []).reduce((sum, item) => sum + Number(mock.products.find((product) => product.id === item.product_id)?.selling_price ?? 0) * Number(item.quantity), 0) + (row.delivery_method === 'COURIER' ? 10 : 0);
+      if (row.order_type === 'POS') {
+        row.status = 'COMPLETED';
+        row.staff_id = customer?.id;
+        row.customer_id = null;
+        mockIssueInvoice(row);
+      }
       mockOrders = [...mockOrders, row];
       mockOrderItems = [...mockOrderItems, ...(body.items ?? []).map((item, index) => ({ id: row.id + index, order_id: row.id, product_id: item.product_id, quantity: item.quantity, unit_price: Number(mock.products.find((product) => product.id === item.product_id)?.selling_price ?? 0), unit_cost: Number(mock.products.find((product) => product.id === item.product_id)?.cost_price ?? 0), selected_options: item.selected_options ?? {} }))];
       return Promise.resolve(structuredClone(row));
@@ -107,6 +186,7 @@ export const api = {
     if (orderPayment) {
       let updated;
       mockOrders = mockOrders.map((row) => { if (Number(row.id) !== Number(orderPayment[1])) return row; updated = { ...row, status: 'PROCESSING' }; return updated; });
+      mockIssueInvoice(updated);
       return Promise.resolve({ order: structuredClone(updated), payment: 'SIMULATED' });
     }
     const orderCancel = path.match(/^\/orders\/(\d+)\/cancel$/);
@@ -125,6 +205,12 @@ export const api = {
   },
   put: (path, body) => {
     if (!USE_MOCK) return request('PUT', path, body);
+    if (path === '/owner/monthly-target') {
+      const user = JSON.parse(sessionStorage.getItem('smh_user') || 'null');
+      if (user?.role_id !== 4) return Promise.reject(new Error('Boss access required.'));
+      sessionStorage.setItem('smh_demo_target_' + body.month, body.amount);
+      return Promise.resolve(mockMonthlyTarget());
+    }
     if (path.startsWith('/product-compatibility/')) {
       const product_id = Number(path.split('/').pop());
       return Promise.resolve((body.motorcycle_model_ids ?? []).map((motorcycle_model_id) => ({ product_id, motorcycle_model_id })));
