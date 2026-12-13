@@ -22,7 +22,7 @@ def create_app(config_override=None):
 
     @app.before_request
     def require_json_object():
-        if request.is_json and not isinstance(request.get_json(silent=True), dict):
+        if request.method in {"POST", "PUT", "PATCH"} and request.is_json and not isinstance(request.get_json(silent=True), dict):
             return jsonify(error="Send a JSON object."), 400
 
     @app.errorhandler(429)

@@ -107,6 +107,11 @@ class ApiWorkflowTests(unittest.TestCase):
         db.session.commit()
         self.assertEqual(self.client.get("/api/users/me", headers=self.headers(1, "staff")).status_code, 401)
 
+    def test_catalogue_read_accepts_json_content_type_without_body(self):
+        response = self.client.get("/api/products", content_type="application/json")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()[0]["sku"], "TEST-PAD")
+
     def test_login_limits_and_request_validation(self):
         self.assertEqual(self.client.post("/api/users/register", json=[]).status_code, 400)
         self.assertEqual(self.client.post("/api/users/register", json={"email": 5}).status_code, 400)
