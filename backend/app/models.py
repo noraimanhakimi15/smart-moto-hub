@@ -331,3 +331,20 @@ class CustomerPasswordReset(db.Model):
     requested_at = db.Column(db.DateTime, nullable=False)
     expires_at = db.Column(db.DateTime, nullable=False)
     session_version = db.Column(db.Integer, nullable=False, default=0)
+
+class OAuthIdentity(db.Model):
+    __tablename__ = "oauth_identities"
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    provider = db.Column(db.String(30), nullable=False)
+    subject = db.Column(db.String(255), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, server_default=func.now())
+
+    __table_args__ = (
+        db.UniqueConstraint("provider", "subject", name="uq_oauth_provider_subject"),
+        db.UniqueConstraint("user_id", "provider", name="uq_oauth_user_provider"),
+    )
+    user = db.relationship("User", backref=db.backref("oauth_identities", cascade="all, delete-orphan"))
+
+
+# Module 2: shared inventory and compatibility tables.

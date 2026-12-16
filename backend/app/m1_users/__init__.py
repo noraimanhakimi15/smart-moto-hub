@@ -297,6 +297,8 @@ def list_audit_logs():
 @bp.get("/notifications")
 @jwt_required()
 def list_notifications():
+    from ..m3_sales import expire_pending_bookings
+    expire_pending_bookings()
     rows = Notification.query.filter_by(user_id=current_user_id()).order_by(
         Notification.created_at.desc(), Notification.id.desc()
     ).limit(100).all()
@@ -327,3 +329,124 @@ def read_notification(notification_id):
 
 
 from .recovery import session_version  # registers public recovery routes on bp
+
+from ..auth_providers import enabled_oauth_providers, oauth, oauth_callback_url
+from ..models import OAuthIdentity
+from authlib.integrations.base_client.errors import OAuthError
+from flask import current_app, redirect
+from urllib.parse import urlencode
+from sqlalchemy.exc import IntegrityError
+import json
+import secrets
+
+@bp.get("/auth/providers")
+def auth_providers():
+    return jsonify(providers=enabled_oauth_providers())
+
+
+@bp.get("/auth/<provider>")
+def oauth_start(provider):
+    client = oauth.create_client("google") if provider == "google" else None
+    if client is None:
+        return jsonify(error="This sign-in provider is not configured."), 503
+    return client.authorize_redirect(oauth_callback_url(provider))
+
+
+@bp.route("/auth/<provider>/callback", methods=["GET", "POST"])
+def oauth_callback(provider):
+    client = oauth.create_client("google") if provider == "google" else None
+    failure_url = f"{current_app.config['FRONTEND_URL']}/#/login?oauth_error=provider_failed"
+    if client is None:
+        return redirect(failure_url)
+
+    try:
+        token = client.authorize_access_token()
+        profile = token.get("userinfo")
+        if provider == "facebook":
+            profile = client.get(
+                "me",
+                params={"fields": "id,name,email"},
+            ).json()
+        elif not profile:
+            profile = client.userinfo()
+    except OAuthError:
+        current_app.logger.info("OAuth sign-in failed for provider %s", provider)
+        return redirect(failure_url)
+
+    if not isinstance(profile, dict):
+        return redirect(failure_url)
+    subject = profile.get("sub") or profile.get("id")
+    raw_email = profile.get("email") or profile.get("preferred_username")
+    email = raw_email.strip().lower() if isinstance(raw_email, str) else ""
+    if provider in ("google", "apple"):
+        verified_value = profile.get("email_verified")
+        email_verified = verified_value is True or str(verified_value).lower() == "true"
+    else:
+        email_verified = bool(email)
+    if not isinstance(subject, (str, int)) or not EMAIL_RE.match(email) or not email_verified:
+        return redirect(failure_url)
+
+    identity = OAuthIdentity.query.filter_by(provider=provider, subject=str(subject)).first()
+    if identity:
+        user = identity.user
+    else:
+        user = User.query.filter_by(email=email).first()
+        if user is not None:
+            return redirect(
+                f"{current_app.config['FRONTEND_URL']}/#/login"
+                "?oauth_error=account_exists"
+            )
+        role = Role.query.filter_by(name="customer").first()
+        if role is None:
+            return redirect(failure_url)
+        raw_name = profile.get("name")
+        display_name = raw_name.strip() if isinstance(raw_name, str) else ""
+        display_name = display_name or email.split("@", 1)[0]
+        user = User(
+            role_id=role.id,
+            full_name=display_name[:100],
+            email=email,
+            password_hash=generate_password_hash(secrets.token_urlsafe(32)),
+
+        )
+        db.session.add(user)
+        db.session.flush()
+        db.session.add(AuditLog(
+            user_id=user.id,
+            action="CREATE",
+            entity="users",
+            entity_id=user.id,
+            detail=f"Customer registered using {provider}",
+        ))
+        db.session.add(OAuthIdentity(
+            user_id=user.id,
+            provider=provider,
+            subject=str(subject),
+        ))
+
+    if not user.is_active:
+        db.session.rollback()
+        return redirect(failure_url)
+    try:
+        db.session.flush()
+        db.session.add(AuditLog(
+            user_id=user.id,
+            action="LOGIN",
+            entity="auth",
+            entity_id=user.id,
+            detail=f"Successful {provider} login",
+        ))
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return redirect(failure_url)
+
+    access_token = create_access_token(
+        identity=str(user.id),
+        additional_claims={"role": user.role.name, "session_version": session_version(user.id)},
+    )
+    callback_query = urlencode({
+        "access_token": access_token,
+        "user": json.dumps(user.to_dict(), separators=(",", ":")),
+    })
+    return redirect(f"{current_app.config['FRONTEND_URL']}/#/auth/callback?{callback_query}")

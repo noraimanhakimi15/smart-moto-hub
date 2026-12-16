@@ -62,7 +62,7 @@ export default function POSPage() {
           <div className="product-grid">
             {shown.map((p) => (
               <button key={p.id} className="product-tile" disabled={p.stock_qty === 0} onClick={() => add(p)}>
-                <div className="product-thumb">{ICON[p.category_id] ?? '🔧'}</div>
+                <div className="product-thumb">{p.image_url ? <img src={p.image_url} alt="" loading="lazy" style={{width:"100%",height:74,objectFit:"contain"}} /> : ICON[p.category_id] ?? '🔧'}</div>
                 <strong>{p.name}</strong>
                 <span className="mono muted">{p.sku}</span>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>

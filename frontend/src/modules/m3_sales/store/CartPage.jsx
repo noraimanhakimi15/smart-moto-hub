@@ -16,6 +16,7 @@ export default function CartPage() {
   const { user } = useAuth();
   const nav = useNavigate();
   const [step, setStep] = useState('cart'); // cart -> pay -> done
+  const [deadline, setDeadline] = useState(0);
   const [bank, setBank] = useState('');
   const [delivery, setDelivery] = useState('PICKUP');
   const [address, setAddress] = useState({ line1: '', line2: '', city: '', state: '', postcode: '', phone: user?.phone ?? '' });
@@ -31,6 +32,16 @@ export default function CartPage() {
   const missingBuyer = buyer && (!buyer.name.trim() || !buyer.tin.trim());
   const [busy, setBusy] = useState(false);
   const [checkoutError, setCheckoutError] = useState('');
+  useEffect(() => {
+    if (step !== 'pay' || !deadline) return;
+    const timer = window.setTimeout(() => {
+      setPendingOrderId(null);
+      setBank('');
+      setStep('cart');
+      setCheckoutError('The payment window expired. Place a new order to try again.');
+    }, Math.max(0, deadline - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [step, deadline]);
   const shippingFee = delivery === 'COURIER' ? 10 : 0;
   const due = (Math.round(total * 100) + shippingFee * 100 - (invalidPoints ? 0 : redeem)) / 100;
   useEffect(() => {
@@ -69,6 +80,9 @@ export default function CartPage() {
         });
         checkoutOrderId = order.id;
         setPendingOrderId(checkoutOrderId);
+        setDeadline(Date.now() + 180000);
+        setStep('pay');
+        return;
       }
       await api.post(`/orders/${checkoutOrderId}/simulate-payment`, { bank: due === 0 ? 'POINTS' : bank });
       setOrderId(checkoutOrderId);
@@ -132,7 +146,7 @@ export default function CartPage() {
         ))}
         {step === 'pay' && due > 0 && (
           <>
-            <p className="muted" style={{ marginTop: 0 }}>Choose a bank to simulate a successful FPX sandbox payment.</p>
+            <p className="muted" style={{ marginTop: 0 }}>Waiting to pay. Choose a demo bank and confirm within 3 minutes.</p>
             <div className="pay-methods">
               {BANKS.map((b) => <button key={b} className={`pay-opt ${bank === b ? 'active' : ''}`} onClick={() => setBank(b)}>{b}</button>)}
             </div>
@@ -172,8 +186,8 @@ export default function CartPage() {
         </div>
         {!user && <p className="badge badge-amber">Log in to check out</p>}
         {step === 'cart'
-          ? <button className="btn btn-block" disabled={invalidPoints || missingBuyer || !user || (delivery === 'COURIER' && !addressComplete)} onClick={() => setStep('pay')}>Continue to payment</button>
-          : <><button className="btn btn-block" disabled={(due > 0 && !bank) || busy} onClick={pay}>{busy ? 'Processing…' : due === 0 ? 'Confirm points payment' : `Simulate FPX payment ${rm(due)}`}</button>
+          ? <button className="btn btn-block" disabled={busy || invalidPoints || missingBuyer || !user || (delivery === 'COURIER' && !addressComplete)} onClick={pay}>Place order</button>
+          : <><button className="btn btn-block" disabled={(due > 0 && !bank) || busy} onClick={pay}>{busy ? 'Processing…' : due === 0 ? 'Confirm points payment' : `Confirm demo payment ${rm(due)}`}</button>
               <button className="btn btn-ghost btn-block" style={{ marginTop: 8 }} disabled={busy} onClick={backToCart}>Back to cart</button></>}
         {!user && <button className="btn btn-ghost btn-block" style={{ marginTop: 8 }} onClick={() => nav('/login')}>Log in</button>}
       </Card>

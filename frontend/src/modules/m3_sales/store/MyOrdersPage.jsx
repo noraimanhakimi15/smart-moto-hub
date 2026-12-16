@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { Card, Table } from '../../../components/ui.jsx';
 import { StatusBadge } from '../../../pages/DashboardPage.jsx';
@@ -11,6 +12,15 @@ export default function MyOrdersPage() {
   const [orders, setOrders] = useApi('/orders');
   const [invoices] = useApi('/e-invoices');
   const mine = orders.filter((o) => o.customer_id === user?.id);
+  const waitingForPayment = mine.some(order => order.status === 'PENDING');
+  useEffect(() => {
+    if (!waitingForPayment) return;
+    let active = true;
+    const refresh = window.setInterval(() => {
+      api.get('/orders').then(rows => { if (active) setOrders(rows); }).catch(() => {});
+    }, 5000);
+    return () => { active = false; window.clearInterval(refresh); };
+  }, [waitingForPayment, setOrders]);
   const cancelPending = async (order) => {
     if (!window.confirm(`Cancel pending order ORD-${order.id}?`)) return;
     const updated = await api.post(`/orders/${order.id}/cancel`, {});
@@ -31,7 +41,7 @@ export default function MyOrdersPage() {
           ) },
           { key: 'created_at', label: 'Date' },
           { key: 'payment_method', label: 'Payment' },
-          { key: 'status', label: 'Status', render: (r) => <StatusBadge s={r.status} /> },
+          { key: 'status', label: 'Status', render: (r) => r.status === 'PENDING' ? 'Waiting to pay' : <StatusBadge s={r.status} /> },
           { key: 'delivery', label: 'Delivery / tracking', render: (r) => r.delivery_method === 'COURIER' ? <><span>{r.shipping_address}</span>{r.tracking_number && <strong style={{ display: 'block' }}>Tracking: {r.tracking_number}</strong>}</> : r.order_type === 'ONLINE' ? 'Shop pick-up' : '—' },
           { key: 'total_amount', label: 'Total', align: 'right', render: (r) => rm(r.total_amount) },
           { key: 'inspection', label: 'Trade-in', render: r => !['CANCELLED','PENDING'].includes(r.status) && <Link className="link-btn" to={`/shop/book?trade=1&order=${r.id}`}>Book inspection</Link> },

@@ -17,6 +17,12 @@ def create_app(config_override=None):
         app.config.update(config_override)
     CORS(app, origins=app.config["CORS_ORIGINS"])
     db.init_app(app)
+    from .auth_providers import register_oauth_clients
+    import os
+    app.secret_key = app.secret_key or app.config["JWT_SECRET_KEY"]
+    app.config["FRONTEND_URL"] = os.getenv("PUBLIC_APP_URL", "http://localhost:5173").rstrip("/")
+    app.config["AUTH_BACKEND_URL"] = os.getenv("AUTH_BACKEND_URL") or app.config["FRONTEND_URL"]
+    register_oauth_clients(app)
     jwt.init_app(app)
     limiter.init_app(app)
 

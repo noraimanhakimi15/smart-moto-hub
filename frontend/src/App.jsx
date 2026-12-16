@@ -6,6 +6,7 @@ import { CartProvider } from './context/CartContext.jsx';
 import { AdminLayout, StoreLayout } from './components/Layout.jsx';
 
 import PasswordRecoveryPage from './pages/PasswordRecoveryPage.jsx';
+import AuthCallbackPage from './pages/AuthCallbackPage.jsx';
 import LoginPage from './pages/LoginPage.jsx';
 import DashboardPage from './pages/DashboardPage.jsx';
 // Module 1
@@ -81,6 +82,7 @@ export default function App() {
           <Routes>
             <Route path="/forgot-password" element={<PasswordRecoveryPage key="request" />} />
             <Route path="/reset-password" element={<PasswordRecoveryPage key="reset" reset />} />
+            <Route path="/auth/callback" element={<AuthCallbackPage />} />
             <Route path="/login" element={<LoginPage />} />
 
             <Route path="/admin" element={<RequireRole roles={BUSINESS_VIEW}><AdminLayout /></RequireRole>}>

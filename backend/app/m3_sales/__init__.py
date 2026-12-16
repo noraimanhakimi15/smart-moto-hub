@@ -25,9 +25,28 @@ _SHOP_TZ = timezone(timedelta(hours=8))
 _BOOKING_START_HOURS = range(10, 18)
 
 
+def expire_pending_bookings():
+    now = datetime.now(_SHOP_TZ).replace(tzinfo=None)
+    expired = ServiceBooking.query.filter(
+        ServiceBooking.status == "PENDING", ServiceBooking.requested_at <= now
+    ).order_by(ServiceBooking.id).with_for_update().all()
+    for booking in expired:
+        booking.status = "CANCELLED"
+        message = f"BK-{booking.id} expired because the shop did not confirm the requested time."
+        if booking.deposit_status == "PAID":
+            booking.deposit_status = "REFUND_PENDING"
+            message += " Your demo deposit is pending refund."
+        elif booking.deposit_status == "DUE":
+            booking.deposit_status = "NOT_REQUIRED"
+        notify_user(booking.customer_id, "booking", "Booking expired", message, entity_type="booking", entity_id=booking.id, link="/shop/bookings")
+    if expired:
+        db.session.commit()
+
+
 @bp.get("/bookings")
 @jwt_required()
 def list_bookings():
+    expire_pending_bookings()
     role = get_jwt().get("role")
     query = ServiceBooking.query
     if role == "customer":
@@ -44,6 +63,7 @@ def list_bookings():
 @bp.post("/bookings")
 @jwt_required()
 def create_booking():
+    expire_pending_bookings()
     if get_jwt().get("role") != "customer":
         return jsonify(error="Sign in as a customer to request a booking"), 403
     data = request.get_json(silent=True) or {}
@@ -107,6 +127,7 @@ def create_booking():
 @bp.post("/bookings/<int:booking_id>/simulate-deposit")
 @jwt_required()
 def simulate_booking_deposit(booking_id):
+    expire_pending_bookings()
     booking = ServiceBooking.query.filter_by(id=booking_id, customer_id=current_user_id()).with_for_update().first()
     if not booking or get_jwt().get("role") != "customer":
         return jsonify(error="Booking not found"), 404
@@ -127,6 +148,7 @@ def simulate_booking_deposit(booking_id):
 @bp.put("/bookings/<int:booking_id>/decision")
 @role_required("manager", "staff")
 def decide_booking(booking_id):
+    expire_pending_bookings()
     booking = ServiceBooking.query.filter_by(id=booking_id).with_for_update().first()
     if not booking:
         return jsonify(error="Booking not found"), 404
@@ -200,9 +222,21 @@ def _record_invoice_request(order, buyer):
     return invoice
 
 
+def expire_unpaid_orders():
+    cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=3)
+    orders = SalesOrder.query.filter(SalesOrder.order_type == "ONLINE", SalesOrder.status == "PENDING",
+                                     SalesOrder.created_at <= cutoff).with_for_update().all()
+    for order in orders:
+        order.status = "CANCELLED"
+        EInvoice.query.filter_by(order_id=order.id).update({"status": "VOID (sandbox)"})
+    if orders:
+        db.session.commit()
+
+
 @bp.get("/orders")
 @jwt_required()
 def list_orders():
+    expire_unpaid_orders()
     role = get_jwt().get("role")
     query = SalesOrder.query.order_by(SalesOrder.id)
     if role == "customer":
@@ -346,6 +380,7 @@ def create_order():
             customer_id=current_user_id() if order_type == "ONLINE" else None,
             staff_id=current_user_id() if order_type == "POS" else None,
             order_type=order_type,
+            created_at=datetime.now(timezone.utc).replace(tzinfo=None),
             status="COMPLETED" if order_type == "POS" else "PENDING",
             payment_method="POINTS" if redeem and total == 0 else payment_method,
             delivery_method=delivery if order_type == "ONLINE" else "PICKUP",
@@ -384,6 +419,7 @@ def create_order():
 @bp.post("/orders/<int:order_id>/simulate-payment")
 @jwt_required()
 def simulate_payment(order_id):
+    expire_unpaid_orders()
     order = SalesOrder.query.filter_by(id=order_id).with_for_update().first()
     role = get_jwt().get("role")
     if not order:
@@ -755,6 +791,7 @@ def receipt(order_id):
 @bp.get("/replacement-inspections")
 @role_required("customer", "staff", "manager")
 def replacement_inspections():
+    expire_pending_bookings()
     listing = aliased(Product)
     query = db.session.query(ReplacementInspection, ServiceBooking, Product.name, listing.selling_price).select_from(ReplacementInspection).join(
         ServiceBooking, ServiceBooking.id == ReplacementInspection.booking_id

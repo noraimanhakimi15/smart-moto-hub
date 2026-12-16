@@ -117,6 +117,8 @@ def analytics_summary():
 @bp.get("/dashboard/summary")
 @role_required("manager", "staff", "boss")
 def dashboard_summary():
+    from ..m3_sales import expire_pending_bookings
+    expire_pending_bookings()
     from flask_jwt_extended import get_jwt
     role = get_jwt().get("role")
     today = date.today()

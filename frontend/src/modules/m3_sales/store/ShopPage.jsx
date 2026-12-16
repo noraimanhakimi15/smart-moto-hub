@@ -108,7 +108,7 @@ export default function ShopPage() {
   const collection = Object.hasOwn(COLLECTIONS, requestedCollection) ? requestedCollection : 'all';
   const browsing = Boolean(requestedCollection || model || cat || q || minPrice || maxPrice || inStockOnly || sort !== 'recommended');
   const [page, setPage] = useState(1);
-  const pageSize = 12;
+  const pageSize = 36;
 
   useEffect(() => {
     const timer = window.setInterval(() => setActivePromo((current) => (current + 1) % PROMO_SLIDES.length), 6000);
@@ -246,7 +246,7 @@ export default function ShopPage() {
     <section className="market-section">
     <div className="market-heading"><h2>{COLLECTIONS[collection]}</h2>
       {browsing ? <button className="link-btn" onClick={() => browse(null)}>Back to shop home</button>
-        : <small>{sortedGroups.length} listings</small>}</div>
+        : <button className="link-btn" onClick={() => browse('all')}>See all <span aria-hidden="true">→</span></button>}</div>
     <div className="product-grid product-grid-shop">
       {sortedGroups.slice((visiblePage - 1) * pageSize, visiblePage * pageSize).map(group =>
         <ProductTile key={group.key} group={group} open={openDetails} />)}

@@ -40,6 +40,18 @@ export default function BookingPage() {
     date.setUTCDate(today.getUTCDate() + (weekOffset * 7) + index);
     return date;
   }), [today, weekOffset]);
+  function jumpDate(date) {
+    const offset = Math.floor((date.getTime() - today.getTime()) / 604800000);
+    setWeekOffset(Math.max(0, Math.min(12, offset)));
+    setSelected('');
+  }
+  function jumpMonth(direction) {
+    const start = dates[0];
+    const month = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + direction, 1));
+    const lastDay = new Date(Date.UTC(month.getUTCFullYear(), month.getUTCMonth() + 1, 0)).getUTCDate();
+    month.setUTCDate(Math.min(start.getUTCDate(), lastDay));
+    jumpDate(month);
+  }
   const paidOrders = orders.filter((order) => order.customer_id === user?.id && !['PENDING', 'CANCELLED'].includes(order.status));
 
   const change = (key, value) => setForm((current) => ({ ...current, [key]: value }));
@@ -90,7 +102,12 @@ export default function BookingPage() {
     <header className="page-header"><div><span className="module-tag">Service booking</span><h1>Book installation or consultation</h1><p className="muted">Choose a preferred time. Staff will confirm the final slot.</p></div></header>
     <form className="booking-layout" onSubmit={submit}>
       <section className="card">
-        <div className="card-head"><div><h2>1. Choose a preferred slot</h2><p className="muted">Open Monday–Saturday, 10:00–18:00. Sunday is closed.</p></div><div className="booking-week-actions"><button type="button" className="btn btn-ghost btn-sm" disabled={weekOffset === 0} onClick={() => setWeekOffset((n) => Math.max(0, n - 1))}>Previous</button><button type="button" className="btn btn-ghost btn-sm" onClick={() => setWeekOffset((n) => n + 1)}>Next week</button></div></div>
+        <div className="card-head"><div><h2>1. Choose a preferred slot</h2><p className="muted">Open Monday–Saturday, 10:00–18:00. Sunday is closed.</p></div><div className="booking-week-actions">
+          <button type="button" className="btn btn-ghost btn-sm" disabled={!weekOffset} onClick={() => jumpMonth(-1)}>Previous month</button>
+          <label>Choose another week <input type="date" aria-label="Choose another week" min={localDateKey(today)}
+            max={localDateKey(new Date(today.getTime() + 90 * 86400000))} value={localDateKey(dates[0])}
+            onChange={e => { if (e.target.value && e.target.validity.valid) jumpDate(new Date(e.target.value)); }} /></label>
+          <button type="button" className="btn btn-ghost btn-sm" disabled={weekOffset >= 12} onClick={() => jumpMonth(1)}>Next month</button></div></div>
         <div className="table-wrap booking-schedule-wrap"><table className="booking-schedule"><thead><tr><th scope="col">Time</th>{dates.map((date) => <th scope="col" key={localDateKey(date)} className={date.getUTCDay() === 0 ? 'booking-closed' : ''}>{formatDay(date)}{date.getUTCDay() === 0 && <small>Closed</small>}</th>)}</tr></thead><tbody>{HOURS.map((hour) => <tr key={hour}><th scope="row">{`${pad(hour)}:00`}</th>{dates.map((date) => {
           const key = slotKey(date, hour);
           const closed = date.getUTCDay() === 0;
