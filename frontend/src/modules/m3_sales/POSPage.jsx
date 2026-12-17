@@ -31,7 +31,15 @@ export default function POSPage() {
   const [busy, setBusy] = useState(false);
 
   const shown = products.filter((p) => p.is_active && (!cat || p.category_id === Number(cat)) && `${p.name} ${p.sku}`.toLowerCase().includes(q.toLowerCase()));
-  const change = pay === 'CASH' && cashGiven ? Number(cashGiven) - total : null;
+  // Compare money in whole sen: summing prices in RM can leave a total like 65.30000000000001.
+  const due = Math.round(total * 100);
+  const given = Math.round(Number(cashGiven) * 100);
+  const change = pay === 'CASH' && cashGiven ? (given - due) / 100 : null;
+  const count = items.reduce((sum, i) => sum + i.quantity, 0);
+  const choose = (line, name, value) => {
+    remove(line.key);
+    add(line.product, line.quantity, { ...line.selected_options, [name]: value });
+  };
 
   const checkout = async () => {
     setBusy(true);
@@ -62,7 +70,7 @@ export default function POSPage() {
           <div className="product-grid">
             {shown.map((p) => (
               <button key={p.id} className="product-tile" disabled={p.stock_qty === 0} onClick={() => add(p)}>
-                <div className="product-thumb">{p.image_url ? <img src={p.image_url} alt="" loading="lazy" style={{width:"100%",height:74,objectFit:"contain"}} /> : ICON[p.category_id] ?? '🔧'}</div>
+                <div className="product-thumb">{p.image_url ? <img src={p.image_url} alt="" loading="lazy" /> : ICON[p.category_id] ?? '🔧'}</div>
                 <strong>{p.name}</strong>
                 <span className="mono muted">{p.sku}</span>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -72,17 +80,20 @@ export default function POSPage() {
               </button>
             ))}
           </div>
+          {products.length > 0 && !shown.length && <p className="muted">No parts match.</p>}
         </div>
 
         <Card title="Current sale" className="cart-panel" actions={items.length > 0 && <button className="link-btn danger" onClick={clear}>Clear</button>}>
-          {items.length === 0 && <p className="muted center">Tap a part to add it.</p>}
+          {items.length === 0 && <p className="cart-empty">Tap a part to add it to the sale.</p>}
           {items.map((i) => (
             <div key={i.key} className="cart-line">
-              <div><strong>{i.product.name}</strong><div className="muted">{Object.entries(i.selected_options ?? {}).map(([key, value]) => `${key}: ${value}`).join(' · ') || 'Standard option'}</div><div className="muted">{rm(unitPrice(i.product))}</div></div>
+              <div><strong>{i.product.name}</strong>{Object.entries(i.product.variant_options ?? {}).map(([name, values]) => values.length > 1
+                ? <select key={name} className="line-option" aria-label={`${name} for ${i.product.name}`} value={i.selected_options?.[name]} onChange={(e) => choose(i, name, e.target.value)}>{values.map((value) => <option key={value}>{value}</option>)}</select>
+                : <div key={name} className="muted">{name}: {values[0]}</div>)}<div className="muted">{rm(unitPrice(i.product))}</div></div>
               <div className="qty">
-                <button onClick={() => (i.quantity === 1 ? remove(i.key) : setQty(i.key, i.quantity - 1))}>−</button>
+                <button aria-label={`Remove one ${i.product.name}`} onClick={() => (i.quantity === 1 ? remove(i.key) : setQty(i.key, i.quantity - 1))}>−</button>
                 <span>{i.quantity}</span>
-                <button onClick={() => setQty(i.key, i.quantity + 1)}>+</button>
+                <button aria-label={`Add one ${i.product.name}`} disabled={i.quantity >= i.product.stock_qty} onClick={() => setQty(i.key, i.quantity + 1)}>+</button>
               </div>
               <strong>{rm(unitPrice(i.product) * i.quantity)}</strong>
             </div>
@@ -97,16 +108,17 @@ export default function POSPage() {
           </div>
           {pay === 'CASH' && (
             <div className="totals" style={{ paddingTop: 0 }}>
-              <input type="number" placeholder="Cash received (RM)" value={cashGiven} onChange={(e) => setCashGiven(e.target.value)} />
-              {change !== null && <div><span className="muted">Change</span><strong style={{ color: change < 0 ? 'var(--red)' : 'var(--green)' }}>{rm(change)}</strong></div>}
+              <input type="number" min="0" step="0.01" aria-label="Cash received (RM)" placeholder="Cash received (RM)" value={cashGiven} onChange={(e) => setCashGiven(e.target.value)} />
+              {change !== null && <div><span className="muted">Change</span><strong style={{ color: change < 0 ? 'var(--red)' : 'var(--green)' }}>{change < 0 ? `${rm(-change)} short` : rm(change)}</strong></div>}
             </div>
           )}
           <InvoiceRequest buyer={buyer} setBuyer={setBuyer} />
-          <button className="btn btn-block" disabled={missingBuyer || !items.length || busy || (pay === 'CASH' && (!cashGiven || Number(cashGiven) < total))} onClick={checkout}>
-            {busy ? 'Processing…' : `Charge ${rm(total)} & issue receipt`}
+          <button className="btn btn-block" disabled={missingBuyer || !items.length || busy || (pay === 'CASH' && (!cashGiven || given < due))} onClick={checkout}>
+            {busy ? 'Processing…' : `Charge ${rm(total)}`}
           </button>
         </Card>
       </div>
+      {count > 0 && <button type="button" className="pos-jump" onClick={() => document.querySelector('.cart-panel')?.scrollIntoView({ behavior: 'smooth' })}><span>{count} item{count === 1 ? '' : 's'} in this sale</span><strong>{rm(total)}</strong></button>}
     </>
   );
 }

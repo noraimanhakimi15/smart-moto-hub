@@ -3,6 +3,7 @@ import { ROLE, useAuth } from '../../context/auth.js';
 import { useMemo, useState } from 'react';
 import { api } from '../../api/client.js';
 import { Badge, PageHeader, Table } from '../../components/ui.jsx';
+import { ask, toast } from '../../components/dialog.js';
 import { useApi } from '../../hooks/useApi.js';
 
 const HOURS = [10, 11, 12, 13, 14, 15, 16, 17];
@@ -34,9 +35,11 @@ export default function BookingsAdminPage() {
 
   const decide = async (booking, status) => {
     setActionError('');
+    if (status === 'REJECTED' && !await ask({ title: `Reject BK-${booking.id}?`, message: `${booking.customer_name} will be told the shop cannot take this booking.`, confirm: 'Reject booking', danger: true })) return;
     try {
       const saved = await api.put(`/bookings/${booking.id}/decision`, { status, scheduled_at: booking.requested_at, duration_minutes: Number(durations[booking.id] ?? 60) });
       setBookings((current) => current.map((row) => row.id === saved.id ? saved : row));
+      toast(`BK-${saved.id} ${saved.status.toLowerCase()}`);
     } catch (err) {
       setActionError(err.message || 'Could not update the booking.');
     }
@@ -61,7 +64,7 @@ export default function BookingsAdminPage() {
         { key: 'bike', label: 'Motorcycle', render: (row) => <>{row.bike_model}{row.bike_year ? ` · ${row.bike_year}` : ''}{row.registration_no ? <small className="muted" style={{ display: 'block' }}>{row.registration_no}</small> : null}</> },
         { key: 'service', label: 'Requested work', render: (row) => <><strong>{row.service_type}</strong><small className="muted" style={{ display: 'block', maxWidth: 250 }}>{row.description}</small></> },
         { key: 'deposit', label: 'Deposit', render: (row) => Number(row.deposit_amount) > 0 ? `RM ${Number(row.deposit_amount).toFixed(2)} · ${row.deposit_status}` : 'Free installation' },
-        { key: 'actions', label: 'Duration and decision', render: (row) => <div className="booking-admin-actions"><label className="field">Estimated duration<select value={durations[row.id] ?? 60} onChange={(event) => setDurations((current) => ({ ...current, [row.id]: event.target.value }))}><option value={30}>30 min</option><option value={60}>1 hour</option><option value={90}>1.5 hours</option><option value={120}>2 hours</option><option value={180}>3 hours</option></select></label><button disabled={row.service_type === 'Trade-in inspection' && user.role_id !== ROLE.STAFF} className="btn btn-sm" onClick={() => decide(row, 'CONFIRMED')}>Accept & lock slot</button><button className="btn btn-danger btn-sm" onClick={() => decide(row, 'REJECTED')}>Reject</button></div> },
+        { key: 'actions', label: 'Duration and decision', render: (row) => <div className="booking-admin-actions"><label className="field"><span>Estimated time needed</span><select value={durations[row.id] ?? 60} onChange={(event) => setDurations((current) => ({ ...current, [row.id]: event.target.value }))}><option value={30}>30 min</option><option value={60}>1 hour</option><option value={90}>1.5 hours</option><option value={120}>2 hours</option><option value={180}>3 hours</option></select></label><button disabled={row.service_type === 'Trade-in inspection' && user.role_id !== ROLE.STAFF} className="btn btn-sm" onClick={() => decide(row, 'CONFIRMED')}>Accept booking</button><button className="btn btn-danger btn-sm" onClick={() => decide(row, 'REJECTED')}>Reject</button></div> },
       ]} rows={pending} />}
     </section>
   </>;

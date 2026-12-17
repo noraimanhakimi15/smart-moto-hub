@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { PageHeader, Table, Badge, Modal, Field } from '../../components/ui.jsx';
 import { useApi } from '../../hooks/useApi.js';
 import { api } from '../../api/client.js';
+import { ask, toast } from '../../components/dialog.js';
 
 // Suppliers CRUD. In the ERD `suppliers` links to `products`, so it sits under Module 2.
 // (Proposal currently lists supplier management under Module 5 — team to confirm owner.)
@@ -16,9 +17,10 @@ export default function SuppliersPage() {
     const s = editing.id ? await api.put(`/suppliers/${editing.id}`, editing) : await api.post('/suppliers', editing);
     setSuppliers(editing.id ? suppliers.map((x) => (x.id === s.id ? s : x)) : [...suppliers, s]);
     setEditing(null);
+    toast(`${s.name} saved`);
   };
   const del = async (supplier) => {
-    if (!confirm(`Delete ${supplier.name}?`)) return;
+    if (!await ask({ title: `Delete ${supplier.name}?`, message: 'Suppliers that still have parts linked cannot be deleted.', confirm: 'Delete supplier', danger: true })) return;
     await api.del(`/suppliers/${supplier.id}`);
     setSuppliers(suppliers.filter((row) => row.id !== supplier.id));
   };
@@ -26,7 +28,7 @@ export default function SuppliersPage() {
 
   return (
     <>
-      <PageHeader module="Module 2" title="Suppliers" subtitle="Who supplies what, and how long they take" actions={<button className="btn" onClick={() => setEditing({ ...EMPTY })}>+ Add supplier</button>} />
+      <PageHeader module="Module 2" title="Suppliers" subtitle="Who supplies what, and how long they take" actions={<button className="btn" onClick={() => setEditing({ ...EMPTY })}>Add supplier</button>} />
       <Table
         columns={[
           { key: 'name', label: 'Supplier', render: (r) => <strong>{r.name}</strong> },
@@ -40,16 +42,17 @@ export default function SuppliersPage() {
         ]}
         rows={suppliers}
       />
-      <Modal open={!!editing} title={editing?.id ? 'Edit supplier' : 'Add supplier'} onClose={() => setEditing(null)}
-        footer={<><button className="btn btn-ghost" onClick={() => setEditing(null)}>Cancel</button><button className="btn" onClick={save}>Save</button></>}>
+      <Modal open={!!editing} title={editing?.id ? 'Edit supplier' : 'Add supplier'} onClose={() => setEditing(null)} onSubmit={save}
+        footer={<><button type="button" className="btn btn-ghost" onClick={() => setEditing(null)}>Cancel</button><button className="btn">Save</button></>}>
         {editing && (
           <div className="form-grid">
-            <div className="full"><Field label="Company name"><input value={editing.name} onChange={set('name')} /></Field></div>
-            <Field label="Contact person"><input value={editing.contact_person} onChange={set('contact_person')} /></Field>
-            <Field label="Phone"><input value={editing.phone} onChange={set('phone')} /></Field>
-            <Field label="Email"><input value={editing.email} onChange={set('email')} /></Field>
-            <Field label="Lead time (days)"><input type="number" value={editing.lead_time_days} onChange={set('lead_time_days', true)} /></Field>
-            <div className="full"><Field label="Address"><input value={editing.address} onChange={set('address')} /></Field></div>
+            <div className="full"><Field label="Company name"><input required maxLength={120} value={editing.name} onChange={set('name')} /></Field></div>
+            <Field label="Contact person"><input value={editing.contact_person ?? ''} onChange={set('contact_person')} /></Field>
+            <Field label="Phone"><input maxLength={20} value={editing.phone ?? ''} onChange={set('phone')} /></Field>
+            <Field label="Email"><input type="email" value={editing.email ?? ''} onChange={set('email')} /></Field>
+            <Field label="Lead time (days)"><input type="number" required min="0" step="1" value={editing.lead_time_days} onChange={set('lead_time_days', true)} /></Field>
+            <div className="full"><Field label="Address"><input value={editing.address ?? ''} onChange={set('address')} /></Field></div>
+            <Field label="Status"><select value={Number(editing.is_active)} onChange={(e) => setEditing({ ...editing, is_active: e.target.value === '1' })}><option value={1}>Active</option><option value={0}>Inactive</option></select></Field>
           </div>
         )}
       </Modal>

@@ -1,3 +1,4 @@
+import { ask, toast } from '../../components/dialog.js';
 import { useMemo, useState } from 'react';
 import { Badge, PageHeader, Table } from '../../components/ui.jsx';
 import { api } from '../../api/client.js';
@@ -17,20 +18,22 @@ export default function ReturnsAdminPage() {
   const itemFor = (returnRow) => items.find((item) => item.id === returnRow.order_item_id);
   const productFor = (returnRow) => products.find((product) => product.id === itemFor(returnRow)?.product_id);
   const decide = async (row, status) => {
-    const staffNote = window.prompt(`${status === 'APPROVED' ? 'Approve' : 'Reject'} RET-${row.id}. Optional note for the customer:`);
+    const staffNote = await ask({ title: `${status === 'APPROVED' ? 'Approve' : 'Reject'} RET-${row.id}?`, input: { label: 'Note for the customer (optional)' }, confirm: status === 'APPROVED' ? 'Approve return' : 'Reject return', danger: status === 'REJECTED' });
     if (staffNote === null) return;
     setError('');
     try {
-      const saved = await api.put(`/returns/${row.id}/decision`, { status, staff_note: staffNote.trim() });
+      const saved = await api.put(`/returns/${row.id}/decision`, { status, staff_note: staffNote });
       setReturns((current) => current.map((entry) => entry.id === saved.id ? saved : entry));
+      toast(`RET-${saved.id} ${saved.status.toLowerCase()}`);
     } catch (cause) { setError(cause.message || 'Could not update the return request.'); }
   };
   const refund = async (row) => {
-    if (!window.confirm(`Record a simulated refund of ${rm(row.refund_amount)} for ORD-${row.order_id}?`)) return;
+    if (!await ask({ title: `Refund ${rm(row.refund_amount)}?`, message: `This records a demo refund for ORD-${row.order_id}. No real money moves.`, confirm: 'Record demo refund' })) return;
     setError('');
     try {
       const result = await api.post(`/returns/${row.id}/simulate-refund`, {});
       setReturns((current) => current.map((entry) => entry.id === result.return_request.id ? result.return_request : entry));
+      toast('Demo refund recorded');
     } catch (cause) { setError(cause.message || 'Could not record the demo refund.'); }
   };
 
@@ -45,7 +48,7 @@ export default function ReturnsAdminPage() {
       { key: 'product', label: 'Part', render: (row) => { const item = itemFor(row); const options = Object.entries(item?.selected_options ?? {}).map(([name, value]) => `${name}: ${value}`).join(' · '); return <>{productFor(row)?.name ?? '—'}{options && <small className="muted" style={{ display: 'block' }}>{options}</small>}</>; } },
       { key: 'quantity', label: 'Qty', align: 'right' },
       { key: 'reason', label: 'Reason', render: (row) => <><strong>{row.reason}</strong><small className="muted" style={{ display: 'block', maxWidth: 260 }}>{row.description}</small>{row.evidence_url && <a href={row.evidence_url} target="_blank" rel="noreferrer">View evidence</a>}</> },
-      { key: 'refund_amount', label: 'Refund', align: 'right', render: (row) => rm(row.refund_amount) },
+      { key: 'refund_amount', label: 'Refund', align: 'right', render: (row) => row.status === 'REQUESTED' ? <span className="muted">After approval</span> : row.status === 'REJECTED' ? '—' : rm(row.refund_amount) },
       { key: 'status', label: 'Status', render: (row) => <Badge tone={tone(row.status)}>{row.status}</Badge> },
       { key: 'actions', label: '', align: 'right', render: (row) => row.status === 'REQUESTED' ? <div className="row-actions"><button className="link-btn" onClick={() => decide(row, 'APPROVED')}>Approve</button><button className="link-btn danger" onClick={() => decide(row, 'REJECTED')}>Reject</button></div> : row.status === 'APPROVED' ? <button className="btn btn-sm" onClick={() => refund(row)}>Record demo refund</button> : null },
     ]} rows={rows} />

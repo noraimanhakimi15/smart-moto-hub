@@ -65,10 +65,15 @@ function ApiErrorBanner() {
     window.addEventListener('smh-api-error', onError);
     return () => window.removeEventListener('smh-api-error', onError);
   }, []);
+  useEffect(() => {
+    if (!message) return undefined;
+    const timer = window.setTimeout(() => setMessage(''), 8000);
+    return () => window.clearTimeout(timer);
+  }, [message]);
   if (!message) return null;
   return (
-    <div role="alert" style={{ position: 'fixed', zIndex: 9999, right: 16, top: 16, maxWidth: 440, padding: '12px 16px', borderRadius: 10, color: '#fff', background: '#8b1e1e', boxShadow: '0 8px 24px #0003' }}>
-      {message} <button type="button" onClick={() => setMessage('')} style={{ marginLeft: 12, color: 'inherit', background: 'transparent', border: 0, cursor: 'pointer' }}>Dismiss</button>
+    <div role="alert" className="api-alert">
+      <span>{message}</span><button type="button" onClick={() => setMessage('')}>Dismiss</button>
     </div>
   );
 }

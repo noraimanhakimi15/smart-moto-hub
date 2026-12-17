@@ -1,4 +1,5 @@
 import { PageHeader, Badge, Card } from '../../components/ui.jsx';
+import { toast } from '../../components/dialog.js';
 import { useApi, rm } from '../../hooks/useApi.js';
 import { api } from '../../api/client.js';
 
@@ -15,10 +16,12 @@ export default function BatchingPage() {
   const setStatus = async (b, status) => {
     const saved = await api.put(`/batch-orders/${b.id}`, { status });
     setBatches(batches.map((row) => (row.id === saved.id ? saved : row)));
+    toast(`Batch ${saved.status.toLowerCase()}`);
   };
   const suggest = async () => {
     const created = await api.post('/batch-orders/suggest', {});
     setBatches([...batches, ...created]);
+    toast(created.length ? `${created.length} new batch suggestion${created.length === 1 ? '' : 's'}` : 'No new suggestions. Low stock is already in a batch.');
   };
 
   // Suggest new batches from current low stock (what Flask would compute)
@@ -30,11 +33,12 @@ export default function BatchingPage() {
       <PageHeader module="Module 5" title="Supplier Batching" subtitle="Combine re-orders per supplier: fewer trips, less fuel, less CO₂e" actions={<button className="btn" onClick={suggest}>Generate suggestions</button>} />
       <Card title="Low-stock parts grouped by supplier" className="mb">
         <div className="grid grid-3">
+          {!grouped.length && <p className="muted">No parts are low on stock.</p>}
           {grouped.map((ps) => (
             <div key={ps[0].supplier_id} className="batch-card">
               <strong>{sName(ps[0].supplier_id)}</strong>
               {ps.map((p) => <div key={p.id} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}><span>{p.name}</span><Badge tone={p.stock_qty ? 'amber' : 'red'}>{p.stock_qty}/{p.reorder_level}</Badge></div>)}
-              <div className="batch-compare"><span>{ps.length} trips</span><span className="arrow">→</span><strong>1 trip</strong><Badge tone="green">−{((ps.length - 1) * tripFactor).toFixed(1)} kg CO₂e</Badge></div>
+              <div className="batch-compare"><span>{ps.length} trip{ps.length === 1 ? '' : 's'}</span><span className="arrow">→</span><strong>1 trip</strong><Badge tone="green">−{((ps.length - 1) * tripFactor).toFixed(1)} kg CO₂e</Badge></div>
             </div>
           ))}
         </div>
@@ -42,6 +46,7 @@ export default function BatchingPage() {
 
       <Card title="Batch orders">
         <div className="grid grid-2">
+          {!batches.length && <p className="muted">No batches yet. Generate suggestions to start.</p>}
           {batches.map((b) => {
             const ps = products.filter((p) => b.product_ids.includes(p.id));
             const est = ps.reduce((s, p) => s + p.cost_price * Math.max(p.reorder_level * 2 - p.stock_qty, 0), 0);

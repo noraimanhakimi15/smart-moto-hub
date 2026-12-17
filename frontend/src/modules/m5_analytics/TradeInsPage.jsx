@@ -3,6 +3,7 @@ import ReplacementDesk from './ReplacementDesk.jsx';
 import { useState } from 'react';
 import { PageHeader, Badge, Modal, Field, Card, StatCard, BarList, Table } from '../../components/ui.jsx';
 import { rm, useApi } from '../../hooks/useApi.js';
+import { toast } from '../../components/dialog.js';
 import { api } from '../../api/client.js';
 
 import { useAuth, ROLE } from '../../context/auth.js';
@@ -35,6 +36,7 @@ export default function TradeInsPage() {
     const saved = editing.id ? await api.put(`/trade-ins/${editing.id}`, rec) : await api.post('/trade-ins', rec);
     setRows(editing.id ? rows.map((row) => (row.id === saved.id ? saved : row)) : [...rows, saved]);
     setEditing(null);
+    toast('Inspection saved');
     } catch { /* API errors appear in the shared alert. */ } finally { setBusy(false); }
   };
   const customer = row => row.customer ?? users.find(u => u.id === row.customer_id)?.full_name ?? 'Walk-in';
@@ -53,7 +55,7 @@ export default function TradeInsPage() {
     <>
       <PageHeader title={manager ? 'Trade-in review' : 'Trade-in inspection desk'}
         subtitle={manager ? 'Review inspection outcomes, resale prices and decisions.' : 'Review walk-in parts and record the workshop’s decision.'}
-        actions={!manager && <button className="btn" onClick={() => setEditing({ ...EMPTY })}>+ Record walk-in part</button>} />
+        actions={!manager && <button className="btn" onClick={() => setEditing({ ...EMPTY })}>Record walk-in part</button>} />
       {!manager && <ReplacementDesk staff />}
       <div className="toolbar inspection-filter">
         <input type="search" aria-label="Search inspections" placeholder="Find a part, customer or inspection number" value={search} onChange={e => setSearch(e.target.value)} />
@@ -73,7 +75,7 @@ export default function TradeInsPage() {
           .map(key => ({ label: format(key), value: visible.filter(r => r.status === key).length }))} /></Card>
         <Table rows={visible} empty="No inspections match." columns={[
           { key: 'created_at', label: 'Date' }, { key: 'product_desc', label: 'Part' },
-          { key: 'item_condition', label: 'Condition' }, { key: 'status', label: 'Outcome' },
+          { key: 'item_condition', label: 'Condition', render: r => format(r.item_condition || 'UNKNOWN') }, { key: 'status', label: 'Outcome', render: r => <Badge tone={LANES.find(lane => lane.statuses.includes(r.status))?.tone}>{format(r.status)}</Badge> },
           { key: 'resale_price', label: 'Asking price', render: r => r.resale_price ? rm(r.resale_price) : '—' },
           { key: 'review', label: 'Review', render: r => r.linked ? <><strong>{r.points} pts</strong>{r.listing_id && <p><Link to={`/shop?product=${r.listing_id}`}>View listing</Link></p>}</> : <button className="link-btn" onClick={() => setEditing({ ...r })}>Review decision</button> },
         ]} />

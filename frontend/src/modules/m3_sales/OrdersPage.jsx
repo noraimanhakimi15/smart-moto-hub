@@ -2,8 +2,9 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { PageHeader, Table, Badge, Modal, Field, Card, StatCard, BarList } from '../../components/ui.jsx';
 import { StatusBadge } from '../../pages/DashboardPage.jsx';
-import { useApi, rm } from '../../hooks/useApi.js';
+import { useApi, rm, when, shopDay } from '../../hooks/useApi.js';
 import { api } from '../../api/client.js';
+import { ask, toast } from '../../components/dialog.js';
 import { useAuth, ROLE } from '../../context/auth.js';
 
 // MODULE 3 — Orders list (POS + online). Update status / void (CANCELLED) here.
@@ -25,7 +26,7 @@ export default function OrdersPage({ posReview = false }) {
   const uName = (id) => users.find((u) => u.id === id)?.full_name;
   const rows = orders.filter(order => {
     const channel = posReview ? 'POS' : type;
-    const day = order.created_at.slice(0, 10);
+    const day = shopDay(order.created_at);
     return (!channel || order.order_type === channel) && (!status || order.status === status)
       && (!cashier || order.staff_id === Number(cashier)) && (!from || day >= from) && (!to || day <= to);
   });
@@ -40,11 +41,15 @@ export default function OrdersPage({ posReview = false }) {
     const saved = await api.put(`/orders/${o.id}`, { status: s, tracking_number });
     setOrders(orders.map((x) => (x.id === saved.id ? saved : x)));
     setView(saved);
+    toast(`ORD-${saved.id} is now ${s.replaceAll('_', ' ').toLowerCase()}`);
+  };
+  const cancelOrder = async (order) => {
+    if (await ask({ title: `Cancel ORD-${order.id}?`, message: 'Any paid stock goes back on the shelf and the customer is told. This cannot be undone.', confirm: 'Cancel this order', danger: true })) await setOrderStatus(order, 'CANCELLED');
   };
   const voidPosSale = async (order) => {
-    const reason = window.prompt(`Reason for voiding POS sale ORD-${order.id}:`);
-    if (!reason?.trim()) return;
-    const saved = await api.post(`/orders/${order.id}/void`, { reason: reason.trim() });
+    const reason = await ask({ title: `Void ORD-${order.id}?`, message: 'The stock goes back on the shelf and the sale leaves the totals.', input: { label: 'Reason', required: true }, confirm: 'Void sale', danger: true });
+    if (!reason) return;
+    const saved = await api.post(`/orders/${order.id}/void`, { reason });
     setOrders(orders.map((row) => row.id === saved.id ? saved : row));
     setView(saved);
   };
@@ -53,7 +58,7 @@ export default function OrdersPage({ posReview = false }) {
     <>
       <PageHeader title={posReview ? 'POS oversight' : 'Orders'}
         subtitle={posReview ? 'Compare cashier sales, inspect receipts and review corrections.' : 'Customer orders and fulfilment'}
-        actions={!posReview && <Link to="/admin/pos" className="btn">{user.role_id === ROLE.MANAGER ? 'POS oversight' : '+ New POS sale'}</Link>} />
+        actions={!posReview && <Link to="/admin/pos" className="btn">{user.role_id === ROLE.MANAGER ? 'POS oversight' : 'New POS sale'}</Link>} />
       <div className="toolbar report-filters">
         {posReview ? <>
           <label>Cashier<select value={cashier} onChange={e => setCashier(e.target.value)}><option value="">All cashiers</option>
@@ -72,7 +77,7 @@ export default function OrdersPage({ posReview = false }) {
       <Table
         columns={[
           { key: 'id', label: 'Order', render: (r) => <span className="mono">ORD-{r.id}</span> },
-          { key: 'created_at', label: 'Date', render: (r) => <span className="muted">{r.created_at}</span> },
+          { key: 'created_at', label: 'Date', render: (r) => <span className="muted nowrap">{when(r.created_at)}</span> },
           { key: 'order_type', label: 'Channel', render: (r) => <Badge tone={r.order_type === 'POS' ? 'grey' : 'blue'}>{r.order_type}</Badge> },
           { key: 'who', label: 'Customer / Staff', render: (r) => r.customer_id ? uName(r.customer_id) : <span className="muted">Walk-in · {uName(r.staff_id)}</span> },
           { key: 'payment_method', label: 'Payment', render: (r) => <span className="mono">{r.payment_method}</span> },
@@ -91,14 +96,14 @@ export default function OrdersPage({ posReview = false }) {
           {view.order_type === 'ONLINE' && view.delivery_method === 'PICKUP' && ['PAID', 'PROCESSING'].includes(view.status) && <button className="btn btn-green" onClick={() => setOrderStatus(view, 'READY_FOR_PICKUP')}>Mark ready for pickup</button>}
           {view.order_type === 'ONLINE' && view.delivery_method === 'PICKUP' && view.status === 'READY_FOR_PICKUP' && <button className="btn btn-ghost" onClick={() => setOrderStatus(view, 'COMPLETED')}>Confirm customer pickup</button>}
           {view.order_type === 'ONLINE' && view.delivery_method === 'COURIER' && view.status === 'DELIVERED' && <button className="btn btn-ghost" onClick={() => setOrderStatus(view, 'COMPLETED')}>Complete order</button>}
-          {['PENDING', 'PAID', 'PROCESSING'].includes(view.status) && <button className="btn btn-danger" onClick={() => setOrderStatus(view, 'CANCELLED')}>Cancel order</button>}
+          {view.order_type === 'ONLINE' && ['PENDING', 'PAID', 'PROCESSING'].includes(view.status) && <button className="btn btn-danger" onClick={() => cancelOrder(view)}>Cancel order</button>}
           {user?.role_id === ROLE.MANAGER && view.order_type === 'POS' && view.status === 'COMPLETED' && <button className="btn btn-danger" onClick={() => voidPosSale(view)}>Void POS sale</button>}
           {!['CANCELLED', 'PENDING'].includes(view.status) && <Link className="btn" to={`/admin/receipts/${view.id}`}>View receipt</Link>}
           {invoices.filter(i => i.order_id === view.id).map(i => <Link key={i.id} className="btn btn-ghost" to={`/admin/e-invoices/${i.id}`}>View e-invoice</Link>)}
         </>}>
         {view && (
           <>
-            <p className="muted" style={{ marginTop: 0 }}>{view.created_at} · {view.order_type} · {view.payment_method} · <StatusBadge s={view.status} /></p>
+            <p className="muted" style={{ marginTop: 0 }}>{when(view.created_at)} · {view.order_type} · {view.payment_method} · <StatusBadge s={view.status} /></p>
             {view.order_type === 'ONLINE' && <section className="order-shipping-details"><h3>{view.delivery_method === 'COURIER' ? 'Delivery details' : 'Shop pick-up'}</h3>{view.delivery_method === 'COURIER' ? <><p><strong>Ship to:</strong> {view.shipping_address || 'Address not recorded'}</p><p><strong>Contact:</strong> {view.shipping_phone || '—'}</p>{view.status === 'PROCESSING' && <Field label="Courier tracking number"><input value={trackingNumber} onChange={(event) => setTrackingNumber(event.target.value)} placeholder="Enter the tracking number before marking shipped" /></Field>}{view.tracking_number && <p><strong>Tracking:</strong> {view.tracking_number}</p>}{view.shipped_at && <p><strong>Shipped:</strong> {view.shipped_at}</p>}</> : <p>{view.status === 'READY_FOR_PICKUP' ? 'Packed and waiting for the customer to collect it.' : view.status === 'COMPLETED' ? 'Customer pickup confirmed.' : 'Customer will collect the order from the shop.'}</p>}</section>}
             <Table
               columns={[

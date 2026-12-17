@@ -2,7 +2,8 @@ import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { Card, Table } from '../../../components/ui.jsx';
 import { StatusBadge } from '../../../pages/DashboardPage.jsx';
-import { useApi, rm } from '../../../hooks/useApi.js';
+import { ask, toast } from '../../../components/dialog.js';
+import { useApi, rm, when } from '../../../hooks/useApi.js';
 import { useAuth } from '../../../context/auth.js';
 import { api } from '../../../api/client.js';
 
@@ -11,7 +12,7 @@ export default function MyOrdersPage() {
   const { user } = useAuth();
   const [orders, setOrders] = useApi('/orders');
   const [invoices] = useApi('/e-invoices');
-  const mine = orders.filter((o) => o.customer_id === user?.id);
+  const mine = orders.filter((o) => o.customer_id === user?.id).sort((a, b) => b.id - a.id);
   const waitingForPayment = mine.some(order => order.status === 'PENDING');
   useEffect(() => {
     if (!waitingForPayment) return;
@@ -22,9 +23,10 @@ export default function MyOrdersPage() {
     return () => { active = false; window.clearInterval(refresh); };
   }, [waitingForPayment, setOrders]);
   const cancelPending = async (order) => {
-    if (!window.confirm(`Cancel pending order ORD-${order.id}?`)) return;
+    if (!await ask({ title: `Cancel ORD-${order.id}?`, message: 'This order has not been paid yet.', confirm: 'Cancel this order', danger: true })) return;
     const updated = await api.post(`/orders/${order.id}/cancel`, {});
     setOrders(orders.map((row) => (row.id === updated.id ? updated : row)));
+    toast(`ORD-${updated.id} cancelled`);
   };
   return (
     <Card title="My orders">
@@ -39,7 +41,7 @@ export default function MyOrdersPage() {
               )}
             </div>
           ) },
-          { key: 'created_at', label: 'Date' },
+          { key: 'created_at', label: 'Date', render: (r) => <span className="nowrap">{when(r.created_at)}</span> },
           { key: 'payment_method', label: 'Payment' },
           { key: 'status', label: 'Status', render: (r) => r.status === 'PENDING' ? 'Waiting to pay' : <StatusBadge s={r.status} /> },
           { key: 'delivery', label: 'Delivery / tracking', render: (r) => r.delivery_method === 'COURIER' ? <><span>{r.shipping_address}</span>{r.tracking_number && <strong style={{ display: 'block' }}>Tracking: {r.tracking_number}</strong>}</> : r.order_type === 'ONLINE' ? 'Shop pick-up' : '—' },

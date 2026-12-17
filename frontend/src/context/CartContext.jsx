@@ -1,10 +1,16 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CartContext } from './cart.js';
 
 // Shared by POS (staff) and Online Store (customer) — both belong to Module 3.
 
 export function CartProvider({ children }) {
-  const [items, setItems] = useState([]); // [{ product, quantity, selected_options, key }]
+  // [{ product, quantity, selected_options, key }], kept for this browser tab so a refresh does not empty the cart
+  const [items, setItems] = useState(() => {
+    try { return JSON.parse(sessionStorage.getItem('smh_cart')) ?? []; } catch { return []; }
+  });
+  useEffect(() => {
+    try { sessionStorage.setItem('smh_cart', JSON.stringify(items)); } catch { /* ignore */ }
+  }, [items]);
 
   const add = (product, quantity = 1, selected_options = {}) => setItems((prev) => {
     const options = Object.keys(selected_options).length ? selected_options : Object.fromEntries(Object.entries(product.variant_options ?? {}).map(([name, values]) => [name, values[0] ?? '']));
