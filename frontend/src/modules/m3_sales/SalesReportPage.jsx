@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { PageHeader, StatCard, Card, BarList, Table } from '../../components/ui.jsx';
-import { rm } from '../../hooks/useApi.js';
+import { PageHeader, StatCard, Card, BarList, Table, DayBars } from '../../components/ui.jsx';
+import { rm, shopDay, dayLabel } from '../../hooks/useApi.js';
 import { api } from '../../api/client.js';
 import { ROLE, useAuth } from '../../context/auth.js';
 
@@ -17,7 +17,7 @@ export default function SalesReportPage() {
     let active = true;
     const params = new URLSearchParams();
     Object.entries(filters).forEach(([key, value]) => { if (value && !['period'].includes(key)) params.set(key, value); });
-    api.get(`/sales-report/data?${params.toString()}`).then((result) => { if (active) setData(result); })
+    api.get(`/sales-report/data?${params.toString()}`).then((result) => { if (active) { setData(result); setError(''); } })
       .catch((e) => { if (active) setError(e.message); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [filters]);
@@ -28,9 +28,9 @@ export default function SalesReportPage() {
   const revenue = valid.reduce((s, order) => s + Number(order.total_amount), 0);
   const cost = lines.reduce((s, i) => s + Number(i.unit_cost) * i.quantity, 0);
   const profit = revenue - cost;
-  const keyOf = (d) => (filters.period === 'daily' ? d.slice(0, 10) : d.slice(0, 7));
+  const keyOf = (d) => (filters.period === 'daily' ? shopDay(d) : shopDay(d).slice(0, 7));
   const grouped = valid.reduce((map, order) => { const key = keyOf(order.created_at); map[key] = (map[key] ?? 0) + Number(order.total_amount); return map; }, {});
-  const byPeriod = Object.entries(grouped).sort(([a], [b]) => a.localeCompare(b)).map(([label, value]) => ({ label, value }));
+  const byPeriod = Object.entries(grouped).sort(([a], [b]) => a.localeCompare(b)).map(([key, value]) => ({ label: filters.period === 'daily' ? `${dayLabel(key)} ${key.slice(0, 4)}` : key, value }));
   const byChannel = ['POS', 'ONLINE'].map((channel) => ({ label: channel, value: valid.filter((o) => o.order_type === channel).reduce((s, o) => s + Number(o.total_amount), 0) }));
   const byPay = Object.entries(valid.reduce((map, order) => { const method = order.payment_method || 'Unknown'; map[method] = (map[method] ?? 0) + Number(order.total_amount); return map; }, {})).map(([label, value]) => ({ label, value }));
   const productMap = new Map(data.products.map((p) => [p.id, p.name]));
@@ -40,19 +40,19 @@ export default function SalesReportPage() {
   }).sort((a, b) => b.rev - a.rev);
 
   return <>
-    <PageHeader module="Module 3" title={isStaff ? 'My Sales Performance' : 'Sales Performance'} subtitle={isStaff ? 'Your own POS sales only. The server enforces this staff scope.' : 'Filter revenue, gross profit, channels and individual staff performance.'} actions={<button className="btn btn-ghost" onClick={() => window.print()}>Export / Print</button>} />
+    <PageHeader module="Module 3" title={isStaff ? 'My Sales Performance' : 'Sales Performance'} subtitle={isStaff ? 'Your own counter sales' : 'Revenue, profit and best sellers'} actions={<button className="btn btn-ghost" onClick={() => window.print()}>Export / Print</button>} />
     <div className="toolbar report-filters">
       <label>Period<select value={filters.period} onChange={(e) => setFilters({ ...filters, period: e.target.value })}><option value="daily">Daily</option><option value="monthly">Monthly</option></select></label>
       <label>From<input type="date" value={filters.date_from} onChange={(e) => setFilters({ ...filters, date_from: e.target.value })} /></label>
       <label>To<input type="date" value={filters.date_to} onChange={(e) => setFilters({ ...filters, date_to: e.target.value })} /></label>
       <label>Channel<select value={filters.channel} onChange={(e) => setFilters({ ...filters, channel: e.target.value })}><option value="">All channels</option><option value="POS">POS</option><option value="ONLINE">Online</option></select></label>
-      <label>Status<select value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value })}><option value="">All statuses</option>{['PENDING', 'PAID', 'PROCESSING', 'READY_FOR_PICKUP', 'SHIPPED', 'DELIVERED', 'COMPLETED', 'CANCELLED'].map((s) => <option key={s}>{s}</option>)}</select></label>
+      <label>Status<select value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value })}><option value="">All statuses</option>{['PENDING', 'PAID', 'PROCESSING', 'READY_FOR_PICKUP', 'SHIPPED', 'DELIVERED', 'COMPLETED', 'CANCELLED'].map((s) => <option key={s} value={s}>{s.replaceAll('_', ' ')}</option>)}</select></label>
       {!isStaff && <label>Staff<select value={filters.staff_id} onChange={(e) => setFilters({ ...filters, staff_id: e.target.value })}><option value="">All staff</option>{data.staff.map((s) => <option key={s.id} value={s.id}>{s.full_name}</option>)}</select></label>}
       <button className="btn btn-ghost" onClick={() => setFilters({ period: 'daily', date_from: '', date_to: '', channel: '', status: '', staff_id: '' })}>Reset</button>
     </div>
     {error && <p className="account-error" role="alert">{error}</p>}{loading && <p className="muted">Updating report…</p>}
     <div className="grid grid-4 mb"><StatCard label="Revenue" value={rm(revenue)} tone="accent" /><StatCard label="Cost of goods" value={rm(cost)} /><StatCard label="Gross profit" value={rm(profit)} tone="green" /><StatCard label="Margin" value={`${revenue ? ((profit / revenue) * 100).toFixed(1) : 0}%`} hint={`${valid.length} paid / active orders`} tone="blue" /></div>
-    <div className="grid grid-2 mb"><Card title={filters.period === 'daily' ? 'Revenue by day' : 'Revenue by month'}><BarList data={byPeriod} format={rm} /></Card><div className="grid"><Card title="By channel"><BarList data={byChannel} format={rm} tone="blue" /></Card><Card title="By payment method"><BarList data={byPay} format={rm} tone="green" /></Card></div></div>
-    <Card title="Top-selling parts"><Table columns={[{ key: 'name', label: 'Part' }, { key: 'sold', label: 'Units sold', align: 'right' }, { key: 'rev', label: 'Revenue', align: 'right', render: (r) => rm(r.rev) }]} rows={top} /></Card>
+    <div className="grid grid-2 mb"><Card title={filters.period === 'daily' ? 'Revenue by day' : 'Revenue by month'}>{byPeriod.length ? <DayBars data={byPeriod} format={rm} summary={<><strong>{rm(revenue)}</strong> across {byPeriod.length} {filters.period === 'daily' ? 'trading days' : 'months'}</>} /> : <p className="muted">No sales match these filters.</p>}</Card><div className="grid"><Card title="By channel"><BarList data={byChannel} format={rm} tone="blue" /></Card><Card title="By payment method"><BarList data={byPay} format={rm} tone="green" /></Card></div></div>
+    <Card title="Top-selling parts"><Table columns={[{ key: 'name', label: 'Part' }, { key: 'sold', label: 'Units sold', align: 'right' }, { key: 'rev', label: 'Revenue', align: 'right', render: (r) => rm(r.rev) }]} rows={top.slice(0, 15)} empty="No sales match these filters." /></Card>
   </>;
 }

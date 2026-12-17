@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth, ROLE } from '../context/auth.js';
 import { useCart } from '../context/cart.js';
 import { api } from '../api/client.js';
+import Logo from './Logo.jsx';
+import Icon from './icons.jsx';
+import DialogHost from './DialogHost.jsx';
 import ChatbotPage from '../modules/m4_chatbot/ChatbotPage.jsx';
 
-function InboxNavLink({ to, className = 'nav-link', label = 'Inbox' }) {
+function InboxNavLink({ to, className = 'nav-link', label = 'Inbox', icon }) {
   const { user } = useAuth();
   const [unread, setUnread] = useState(0);
   useEffect(() => {
@@ -14,51 +17,57 @@ function InboxNavLink({ to, className = 'nav-link', label = 'Inbox' }) {
     const refresh = () => api.get('/notifications').then((rows) => { if (active) setUnread(rows.filter((row) => !row.read_at).length); }).catch(() => {});
     refresh();
     const timer = window.setInterval(refresh, 60000);
-    return () => { active = false; window.clearInterval(timer); };
+    window.addEventListener('smh-inbox-read', refresh); // sent by InboxPage so the count drops straight away
+    return () => { active = false; window.clearInterval(timer); window.removeEventListener('smh-inbox-read', refresh); };
   }, [user]);
-  return <NavLink to={to} className={({ isActive }) => `${className} ${isActive ? 'active' : ''}`}>{label}{unread > 0 && <span className="inbox-nav-count">{unread > 99 ? '99+' : unread}</span>}</NavLink>;
+  return <NavLink to={to} className={({ isActive }) => `${className} ${isActive ? 'active' : ''}`}>{icon && <Icon name={icon} />}{label}{unread > 0 && <span className="inbox-nav-count">{unread > 99 ? '99+' : unread}</span>}</NavLink>;
 }
 
 // Sidebar entries grouped by module. `roles` = who can see it.
 const NAV = [
-  { group: 'Overview', items: [{ to: '/admin', label: 'Dashboard', roles: [ROLE.MANAGER, ROLE.STAFF, ROLE.BOSS], end: true }, { to: '/admin/inbox', label: 'Inbox', roles: [ROLE.MANAGER, ROLE.STAFF, ROLE.BOSS] }] },
+  { group: 'Overview', items: [{ to: '/admin', icon: 'dashboard', label: 'Dashboard', roles: [ROLE.MANAGER, ROLE.STAFF, ROLE.BOSS], end: true }, { to: '/admin/inbox', label: 'Inbox', roles: [ROLE.MANAGER, ROLE.STAFF, ROLE.BOSS] }] },
   { group: 'M1 · Users', items: [
-    { to: '/admin/users', label: 'Users & Roles', roles: [ROLE.MANAGER] },
-    { to: '/admin/audit-log', label: 'Audit Log', roles: [ROLE.MANAGER] },
+    { to: '/admin/users', icon: 'users', label: 'Users & Roles', roles: [ROLE.MANAGER] },
+    { to: '/admin/audit-log', icon: 'log', label: 'Audit Log', roles: [ROLE.MANAGER] },
   ] },
   { group: 'M2 · Inventory', items: [
-    { to: '/admin/products', label: 'Products', roles: [ROLE.MANAGER] },
-    { to: '/admin/stock-movements', label: 'Stock Movements', roles: [ROLE.MANAGER] },
-    { to: '/admin/suppliers', label: 'Suppliers', roles: [ROLE.MANAGER] },
+    { to: '/admin/products', icon: 'parts', label: 'Products', roles: [ROLE.MANAGER] },
+    { to: '/admin/stock-movements', icon: 'movement', label: 'Stock Movements', roles: [ROLE.MANAGER] },
+    { to: '/admin/suppliers', icon: 'supplier', label: 'Suppliers', roles: [ROLE.MANAGER] },
   ] },
   { group: 'M3 · Sales', items: [
-    { to: '/admin/pos', label: 'Point of sale', roles: [ROLE.STAFF] },
-    { to: '/admin/pos', label: 'POS oversight', roles: [ROLE.MANAGER] },
-    { to: '/admin/orders', label: 'Orders', roles: [ROLE.MANAGER, ROLE.STAFF] },
-      { to: '/admin/returns', label: 'Returns & refunds', roles: [ROLE.MANAGER, ROLE.STAFF] },
-      { to: '/admin/bookings', label: 'Service bookings', roles: [ROLE.MANAGER, ROLE.STAFF] },
-    { to: '/admin/receipts', label: 'Receipts', roles: [ROLE.MANAGER, ROLE.STAFF] },
-    { to: '/admin/sales-report', label: 'Sales Report', roles: [ROLE.MANAGER, ROLE.STAFF, ROLE.BOSS] },
+    { to: '/admin/pos', icon: 'pos', label: 'Point of sale', roles: [ROLE.STAFF] },
+    { to: '/admin/pos', icon: 'pos', label: 'POS oversight', roles: [ROLE.MANAGER] },
+    { to: '/admin/orders', icon: 'orders', label: 'Orders', roles: [ROLE.MANAGER, ROLE.STAFF] },
+      { to: '/admin/returns', icon: 'returns', label: 'Returns & refunds', roles: [ROLE.MANAGER, ROLE.STAFF] },
+      { to: '/admin/bookings', icon: 'bookings', label: 'Service bookings', roles: [ROLE.MANAGER, ROLE.STAFF] },
+    { to: '/admin/receipts', icon: 'receipt', label: 'Receipts', roles: [ROLE.MANAGER, ROLE.STAFF] },
+    { to: '/admin/sales-report', icon: 'report', label: 'Sales Report', roles: [ROLE.MANAGER, ROLE.STAFF, ROLE.BOSS] },
   ] },
-  { group: 'M4 · Parts Consultation', items: [{ to: '/admin/consultation', label: 'Consultation Admin', roles: [ROLE.MANAGER] }] },
+  { group: 'M4 · Parts Consultation', items: [{ to: '/admin/consultation', icon: 'chat', label: 'Consultation Admin', roles: [ROLE.MANAGER] }] },
   { group: 'M5 · Green & Finance', items: [
-    { to: '/admin/green', label: 'Green Analytics', roles: [ROLE.MANAGER, ROLE.BOSS] },
-    { to: '/admin/batching', label: 'Supplier Batching', roles: [ROLE.MANAGER] },
-    { to: '/admin/trade-ins', label: 'Inspection desk', roles: [ROLE.STAFF] },
-    { to: '/admin/trade-ins', label: 'Trade-in review', roles: [ROLE.MANAGER] },
+    { to: '/admin/green', icon: 'green', label: 'Green Analytics', roles: [ROLE.MANAGER, ROLE.BOSS] },
+    { to: '/admin/batching', icon: 'batch', label: 'Supplier Batching', roles: [ROLE.MANAGER] },
+    { to: '/admin/trade-ins', icon: 'inspect', label: 'Inspection desk', roles: [ROLE.STAFF] },
+    { to: '/admin/trade-ins', icon: 'inspect', label: 'Trade-in review', roles: [ROLE.MANAGER] },
   ] },
 ];
 
 export function AdminLayout() {
   const { user, logout } = useAuth();
   const nav = useNavigate();
+  const { pathname } = useLocation();
+  const [openOn, setOpenOn] = useState(null); // phone menu: remembers the page it was opened on, so it closes after navigating
+  const menuOpen = openOn === pathname;
   return (
-    <div className="admin-shell">
+    <div className={`admin-shell ${menuOpen ? 'menu-open' : ''}`}>
+      <header className="admin-topbar">
+        <button type="button" className="menu-btn" aria-expanded={menuOpen} aria-label={menuOpen ? 'Close menu' : 'Open menu'} onClick={() => setOpenOn(menuOpen ? null : pathname)}><Icon name={menuOpen ? 'close' : 'menu'} size={24} /></button>
+        <Logo />
+      </header>
+      <div className="menu-shade" onClick={() => setOpenOn(null)} />
       <aside className="sidebar">
-        <div className="brand">
-          <span className="brand-mark">X1</span>
-          <div><strong>Smart Moto-Hub</strong><small>X-One Motorsport</small></div>
-        </div>
+        <Logo>Smart Moto-Hub</Logo>
         <nav>
           {NAV.map((g) => {
             const items = g.items.filter((i) => i.roles.includes(user.role_id));
@@ -75,8 +84,8 @@ export function AdminLayout() {
               <div key={g.group} className="nav-group">
                 <span className="nav-group-label">{groupLabels[g.group] ?? g.group}</span>
                 {items.map((i) => i.to === '/admin/inbox'
-                  ? <InboxNavLink key={i.to} to={i.to} />
-                  : <NavLink key={i.to} to={i.to} end={i.end} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>{i.label}</NavLink>)}
+                  ? <InboxNavLink key={i.to} to={i.to} icon="inbox" />
+                  : <NavLink key={i.to} to={i.to} end={i.end} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon name={i.icon} />{i.label}</NavLink>)}
               </div>
             );
           })}
@@ -86,10 +95,11 @@ export function AdminLayout() {
             <span className="avatar">{user.full_name[0]}</span>
             <div><strong>{user.full_name}</strong><small>{({ [ROLE.MANAGER]: 'Manager', [ROLE.STAFF]: 'Staff', [ROLE.BOSS]: 'Boss' })[user.role_id] ?? 'Customer'}</small></div>
           </div>
-          <button className="btn btn-ghost btn-sm" onClick={() => { logout(); nav('/login'); }}>Log out</button>
+          <button className="logout-btn" title="Log out" aria-label="Log out" onClick={() => { logout(); nav('/login'); }}><Icon name="logout" /></button>
         </div>
       </aside>
       <main className="admin-main"><Outlet /></main>
+      <DialogHost />
     </div>
   );
 }
@@ -98,17 +108,17 @@ export function StoreLayout() {
   const { user, logout } = useAuth();
   const { items } = useCart();
   const nav = useNavigate();
+  const { pathname, search } = useLocation();
+  const usedParts = new URLSearchParams(search).get('browse') === 'used';
+  const tab = (active) => (pathname === '/shop' && active ? 'active' : '');
   const count = items.reduce((s, i) => s + i.quantity, 0);
   return (
     <div className="store-shell">
       <header className="store-top">
-        <div className="brand">
-          <span className="brand-mark">X1</span>
-          <div><strong>X-One Motorsport</strong><small>Parts &amp; workshop</small></div>
-        </div>
+        <Logo>Parts &amp; workshop</Logo>
         <nav className="store-nav" aria-label="Shop and workshop">
-          <NavLink to="/shop" end>Shop</NavLink>
-          <NavLink to="/shop?browse=used" className="market-link">Second-hand</NavLink>
+          <Link to="/shop" className={tab(!usedParts)}>Shop</Link>
+          <Link to="/shop?browse=used" className={tab(usedParts)}>Second-hand</Link>
           <NavLink to="/shop/book">Book service</NavLink>
           <NavLink to="/shop/cart">Cart <span className="cart-count">{count}</span></NavLink>
         </nav>
@@ -124,6 +134,7 @@ export function StoreLayout() {
         </nav>
       </header>
       <main className="store-main"><Outlet /></main>
+      <DialogHost />
       <ChatbotPage />
       <footer className="store-foot">
         <div className="store-foot-inner">

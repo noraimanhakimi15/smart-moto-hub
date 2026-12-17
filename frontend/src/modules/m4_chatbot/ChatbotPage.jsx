@@ -3,7 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { Badge } from '../../components/ui.jsx';
 import { api, askChatbot } from '../../api/client.js';
 import { useAuth } from '../../context/auth.js';
-import { rm } from '../../hooks/useApi.js';
+import { rm, when } from '../../hooks/useApi.js';
 
 const SUGGESTIONS = ['Which sprocket set fits a Y15ZR?', 'Do you have brake pads?', 'Recommend engine oil', 'What are your opening hours?'];
 
@@ -64,7 +64,7 @@ export default function ChatbotPage() {
         {historyLoading && <p className="muted">Loading your history…</p>}
         {historyError && <p className="booking-error">{historyError}</p>}
         {!historyLoading && !historyError && !history.length && <p className="muted">No saved chats yet. Your questions will appear here while signed in.</p>}
-        {history.map((entry) => <article className="chat-history-entry" key={entry.id}><small>{entry.created_at}</small><p><strong>You:</strong> {entry.question}</p><p><strong>Assistant:</strong> {entry.response_text || 'Previous response is unavailable.'}</p></article>)}
+        {history.map((entry) => <article className="chat-history-entry" key={entry.id}><small>{when(entry.created_at)}</small><p><strong>You:</strong> {entry.question}</p><p><strong>Assistant:</strong> {entry.response_text || 'Previous response is unavailable.'}</p></article>)}
       </div> : <>
         <div className="chat-widget-messages">
           {messages.map((message, index) => <div key={index} className={`msg ${message.from}`}>{message.text}

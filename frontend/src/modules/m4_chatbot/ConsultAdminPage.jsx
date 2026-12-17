@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { PageHeader, Table, Badge, StatCard, Card, Modal, Field, BarList } from '../../components/ui.jsx';
-import { useApi } from '../../hooks/useApi.js';
+import { ask, toast } from '../../components/dialog.js';
+import { useApi, when } from '../../hooks/useApi.js';
 import { api } from '../../api/client.js';
 
 // MODULE 4 — Admin side: FAQ CRUD, chat logs, "Chatbot Usage & FAQ report".
@@ -23,9 +24,10 @@ export default function ConsultAdminPage() {
       : await api.post('/faqs', editing);
     setFaqs(editing.id ? faqs.map((faq) => (faq.id === saved.id ? saved : faq)) : [...faqs, saved]);
     setEditing(null);
+    toast('FAQ saved');
   };
   const deleteFaq = async (faq) => {
-    if (!confirm(`Delete this FAQ: ${faq.question}?`)) return;
+    if (!await ask({ title: 'Delete this FAQ?', message: faq.question, confirm: 'Delete FAQ', danger: true })) return;
     await api.del(`/faqs/${faq.id}`);
     setFaqs(faqs.filter((row) => row.id !== faq.id));
   };
@@ -44,16 +46,16 @@ export default function ConsultAdminPage() {
         <StatCard label="Active FAQs" value={faqs.filter((f) => f.is_active).length} tone="accent" />
       </div>
 
-      <div className="toolbar">
-        <button className={`btn ${tab === 'logs' ? '' : 'btn-ghost'}`} onClick={() => setTab('logs')}>Chat logs</button>
-        <button className={`btn ${tab === 'faqs' ? '' : 'btn-ghost'}`} onClick={() => setTab('faqs')}>FAQs</button>
-        <button className={`btn ${tab === 'report' ? '' : 'btn-ghost'}`} onClick={() => setTab('report')}>Usage report</button>
+      <div className="tabs">
+        <button aria-pressed={tab === 'logs'} onClick={() => setTab('logs')}>Chat logs</button>
+        <button aria-pressed={tab === 'faqs'} onClick={() => setTab('faqs')}>FAQs</button>
+        <button aria-pressed={tab === 'report'} onClick={() => setTab('report')}>Usage report</button>
       </div>
 
       {tab === 'logs' && (
         <Table
           columns={[
-            { key: 'created_at', label: 'Time', render: (r) => <span className="mono">{r.created_at}</span> },
+            { key: 'created_at', label: 'Time', render: (r) => <span className="nowrap">{when(r.created_at)}</span> },
             { key: 'm', label: 'Bike', render: (r) => mName(r.motorcycle_model_id) },
             { key: 'question', label: 'Customer asked' },
             { key: 'rec', label: 'Bot recommended', render: (r) => r.recommended_product_ids.length ? r.recommended_product_ids.map((id) => products.find((p) => p.id === id)?.name).join(', ') : <span className="muted">No match</span> },
@@ -66,7 +68,7 @@ export default function ConsultAdminPage() {
 
       {tab === 'faqs' && (
         <>
-          <div className="toolbar"><button className="btn" onClick={() => setEditing({ question: '', answer: '', is_active: 1 })}>+ Add FAQ</button></div>
+          <div className="toolbar"><button className="btn" onClick={() => setEditing({ question: '', answer: '', is_active: 1 })}>Add FAQ</button></div>
           <Table
             columns={[
               { key: 'question', label: 'Question', render: (r) => <strong>{r.question}</strong> },
@@ -88,13 +90,13 @@ export default function ConsultAdminPage() {
         </div>
       )}
 
-      <Modal open={!!editing} title={editing?.id ? 'Edit FAQ' : 'Add FAQ'} onClose={() => setEditing(null)}
-        footer={<><button className="btn btn-ghost" onClick={() => setEditing(null)}>Cancel</button><button className="btn" onClick={saveFaq}>Save</button></>}>
+      <Modal open={!!editing} title={editing?.id ? 'Edit FAQ' : 'Add FAQ'} onClose={() => setEditing(null)} onSubmit={saveFaq}
+        footer={<><button type="button" className="btn btn-ghost" onClick={() => setEditing(null)}>Cancel</button><button className="btn">Save</button></>}>
         {editing && (
           <div style={{ display: 'grid', gap: 12 }}>
-            <Field label="Question"><input value={editing.question} onChange={(e) => setEditing({ ...editing, question: e.target.value })} /></Field>
-            <Field label="Answer"><textarea rows={3} value={editing.answer} onChange={(e) => setEditing({ ...editing, answer: e.target.value })} /></Field>
-            <Field label="Status"><select value={editing.is_active} onChange={(e) => setEditing({ ...editing, is_active: Number(e.target.value) })}><option value={1}>Active</option><option value={0}>Hidden</option></select></Field>
+            <Field label="Question"><input required maxLength={255} value={editing.question} onChange={(e) => setEditing({ ...editing, question: e.target.value })} /></Field>
+            <Field label="Answer"><textarea required rows={3} value={editing.answer} onChange={(e) => setEditing({ ...editing, answer: e.target.value })} /></Field>
+            <Field label="Status"><select value={Number(editing.is_active)} onChange={(e) => setEditing({ ...editing, is_active: Number(e.target.value) })}><option value={1}>Active</option><option value={0}>Hidden</option></select></Field>
           </div>
         )}
       </Modal>

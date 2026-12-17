@@ -1,5 +1,6 @@
+import Logo from '../../components/Logo.jsx';
 import { useParams, useLocation, Link } from 'react-router-dom';
-import { useApi, rm } from '../../hooks/useApi.js';
+import { useApi, rm, when } from '../../hooks/useApi.js';
 import { Badge } from '../../components/ui.jsx';
 
 
@@ -22,7 +23,7 @@ export default function InvoiceViewPage() {
   return (
     <>
       <div className="toolbar" style={{ justifyContent: 'space-between' }}>
-        <Link to={isCustomer ? '/shop/orders' : '/admin/receipts'} className="btn btn-ghost">{isCustomer ? '← My orders' : '← Register'}</Link>
+        <Link to={isCustomer ? '/shop/orders' : '/admin/receipts'} className="btn btn-ghost">{isCustomer ? '← My orders' : '← Receipts'}</Link>
         <div style={{ display: 'flex', gap: 8 }}>
           <button className="btn btn-ghost" onClick={() => window.print()}>Print / PDF</button>
         </div>
@@ -30,7 +31,7 @@ export default function InvoiceViewPage() {
       <div className="invoice">
         <div className="invoice-head">
           <div>
-            <div className="brand" style={{ padding: 0 }}><span className="brand-mark">X1</span><div><strong>X-One Motorsport</strong><small className="muted">Melaka · TIN C00000000000 · SST No. —</small></div></div>
+            <Logo>Melaka · TIN C00000000000 · SST No. —</Logo>
           </div>
           <div style={{ textAlign: 'right' }}>
             <h2 style={{ fontSize: 18 }}>e-INVOICE</h2>
@@ -40,7 +41,7 @@ export default function InvoiceViewPage() {
         </div>
         <dl className="invoice-meta">
           <div><dt>Buyer</dt><dd>{inv.buyer_name}</dd><dt>Buyer TIN</dt><dd className="mono">{inv.buyer_tin}</dd></div>
-          <div><dt>Issued</dt><dd>{inv.issued_at}</dd><dt>Order / Payment</dt><dd className="mono">ORD-{orderId} · {order?.payment_method ?? '-'}</dd></div>
+          <div><dt>Issued</dt><dd>{when(inv.issued_at)}</dd><dt>Order / Payment</dt><dd className="mono">ORD-{orderId} · {order?.payment_method ?? '-'}</dd></div>
         </dl>
         <table>
           <thead><tr><th>Description</th><th style={{ textAlign: 'right' }}>Qty</th><th style={{ textAlign: 'right' }}>Unit price</th><th style={{ textAlign: 'right' }}>Amount</th></tr></thead>

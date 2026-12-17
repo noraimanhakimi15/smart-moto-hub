@@ -3,7 +3,8 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { Card, Field, PageHeader, Table } from '../../../components/ui.jsx';
 import { useAuth } from '../../../context/auth.js';
 import { api } from '../../../api/client.js';
-import { rm } from '../../../hooks/useApi.js';
+import { ask } from '../../../components/dialog.js';
+import { rm, when } from '../../../hooks/useApi.js';
 
 const EMPTY_ADDRESS = { label: 'Home', recipient_name: '', phone: '', address_line: '', city: '', state: 'Melaka', postcode: '', is_default: false };
 
@@ -58,7 +59,7 @@ export default function AccountPage() {
     try { if (address.id) await api.put(`/users/me/addresses/${address.id}`, address); else await api.post('/users/me/addresses', address); setAddress(null); await reload(); }
     catch (e) { setError(e.message); }
   };
-  const removeAddress = async (row) => { if (!window.confirm(`Remove ${row.label} address?`)) return; try { await api.del(`/users/me/addresses/${row.id}`); await reload(); } catch (e) { setError(e.message); } };
+  const removeAddress = async (row) => { if (!await ask({ title: `Remove ${row.label} address?`, confirm: 'Remove address', danger: true })) return; try { await api.del(`/users/me/addresses/${row.id}`); await reload(); } catch (e) { setError(e.message); } };
 
   return <>
     <PageHeader module="Customer account" title="My account" subtitle="Manage your profile, delivery details, points and recent activity." />
@@ -72,14 +73,14 @@ export default function AccountPage() {
       <div className="account-content">
       {section === 'profile' && <Card title="Account details"><form onSubmit={saveProfile} className="account-form"><Field label="Full name"><input required maxLength="100" value={profile.full_name} onChange={(e) => setProfile({ ...profile, full_name: e.target.value })} /></Field><Field label="Email"><input value={user?.email ?? ''} readOnly /></Field><Field label="Phone"><input value={profile.phone} onChange={(e) => setProfile({ ...profile, phone: e.target.value })} /></Field><button className="btn">Save details</button></form></Card>}
       {section === 'security' && <Card title="Change password"><form onSubmit={changePassword} className="account-form"><Field label="Current password"><input type="password" autoComplete="current-password" required value={password.current_password} onChange={(e) => setPassword({ ...password, current_password: e.target.value })} /></Field><Field label="New password"><input type="password" autoComplete="new-password" minLength="8" required value={password.new_password} onChange={(e) => setPassword({ ...password, new_password: e.target.value })} /></Field><small className="muted">Use at least 8 characters.</small><button className="btn">Update password</button></form></Card>}
-      {section === 'points' && <Card title="X-One points" actions={<strong className="account-points">{points.balance} pts</strong>}><p className="muted">Earn 1 point per whole RM1 paid for items after discounts. Redeem purchase and trade-in points at checkout: 100 points = RM1.</p><Table empty="No points activity yet." columns={[{ key: 'created_at', label: 'Date' }, { key: 'reason', label: 'Activity' }, { key: 'points', label: 'Points', align: 'right' }]} rows={points.transactions ?? []} /></Card>}
+      {section === 'points' && <Card title="X-One points" actions={<strong className="account-points">{points.balance} pts</strong>}><p className="muted">Earn 1 point per whole RM1 paid for items after discounts. Redeem purchase and trade-in points at checkout: 100 points = RM1.</p><Table empty="No points activity yet." columns={[{ key: 'created_at', label: 'Date', render: (r) => when(r.created_at) }, { key: 'reason', label: 'Activity' }, { key: 'points', label: 'Points', align: 'right' }]} rows={points.transactions ?? []} /></Card>}
       {section === 'addresses' && <Card title="Saved delivery addresses" actions={<button className="btn btn-sm" onClick={() => setAddress({ ...EMPTY_ADDRESS })}>+ Add address</button>}>
         <div className="saved-address-list">{addresses.length ? addresses.map((row) => <div className="saved-address" key={row.id}><div><strong>{row.label}{row.is_default ? ' · Default' : ''}</strong><div>{row.recipient_name} · {row.phone}</div><small>{row.address_line}, {row.city}, {row.state} {row.postcode}</small></div><div className="row-actions"><button className="link-btn" onClick={() => setAddress({ ...row })}>Edit</button><button className="link-btn danger" onClick={() => removeAddress(row)}>Remove</button></div></div>) : <p className="muted">Save an address for a quicker delivery checkout.</p>}</div>
       </Card>}
       {section === 'history' && <Card title="Order and service history" actions={<div className="row-actions"><Link className="link-btn" to="/shop/orders">All orders</Link><Link className="link-btn" to="/shop/bookings">All bookings</Link><Link className="link-btn" to="/shop/returns">All returns</Link></div>}>
-        <Table empty="No orders yet." columns={[{ key: 'id', label: 'Order', render: (r) => `ORD-${r.id}` }, { key: 'created_at', label: 'Date' }, { key: 'status', label: 'Status' }, { key: 'total_amount', label: 'Total', align: 'right', render: (r) => rm(r.total_amount) }]} rows={orders.slice().sort((a, b) => b.id - a.id).slice(0, 5)} />
+        <Table empty="No orders yet." columns={[{ key: 'id', label: 'Order', render: (r) => `ORD-${r.id}` }, { key: 'created_at', label: 'Date', render: (r) => when(r.created_at) }, { key: 'status', label: 'Status' }, { key: 'total_amount', label: 'Total', align: 'right', render: (r) => rm(r.total_amount) }]} rows={orders.slice().sort((a, b) => b.id - a.id).slice(0, 5)} />
         <h3 className="account-subhead">Recent bookings</h3><Table empty="No service bookings yet." columns={[{ key: 'id', label: 'Booking', render: (r) => `BK-${r.id}` }, { key: 'service_type', label: 'Service' }, { key: 'requested_at', label: 'Requested' }, { key: 'status', label: 'Status' }]} rows={bookings.slice().sort((a, b) => b.id - a.id).slice(0, 5)} />
-        <h3 className="account-subhead">Returns & refunds</h3><Table empty="No return requests." columns={[{ key: 'id', label: 'Request', render: (r) => `RET-${r.id}` }, { key: 'created_at', label: 'Date' }, { key: 'status', label: 'Status' }, { key: 'refund_amount', label: 'Refund', render: (r) => rm(r.refund_amount) }]} rows={returns.slice().sort((a, b) => b.id - a.id).slice(0, 5)} />
+        <h3 className="account-subhead">Returns & refunds</h3><Table empty="No return requests." columns={[{ key: 'id', label: 'Request', render: (r) => `RET-${r.id}` }, { key: 'created_at', label: 'Date', render: (r) => when(r.created_at) }, { key: 'status', label: 'Status' }, { key: 'refund_amount', label: 'Refund', render: (r) => rm(r.refund_amount) }]} rows={returns.slice().sort((a, b) => b.id - a.id).slice(0, 5)} />
       </Card>}
     </div>
     </div>

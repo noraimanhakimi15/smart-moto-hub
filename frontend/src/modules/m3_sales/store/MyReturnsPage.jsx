@@ -2,11 +2,16 @@ import { useMemo, useState } from 'react';
 import { Badge, Card, Field, Modal, PageHeader, Table } from '../../../components/ui.jsx';
 import { api } from '../../../api/client.js';
 import { useAuth } from '../../../context/auth.js';
-import { useApi, rm } from '../../../hooks/useApi.js';
+import { useApi, rm, when } from '../../../hooks/useApi.js';
 
 const REASONS = ['Wrong item or variation', 'Damaged or defective', 'Missing item or parts', 'No longer needed', 'Other'];
 const tone = (status) => ({ REQUESTED: 'amber', APPROVED: 'blue', REJECTED: 'red', REFUNDED: 'green' })[status] ?? 'grey';
-const dateLabel = (value) => value ? new Date(value.replace(' ', 'T')).toLocaleString() : '—';
+
+// Same 7-day rule as the server, so old orders do not offer a return that will be refused.
+const withinReturnWindow = (order) => {
+  const from = new Date(`${String(order.delivered_at ?? order.created_at).slice(0, 19).replace(' ', 'T')}Z`).getTime();
+  return from >= Date.now() + 8 * 3600e3 - 7 * 864e5; // stored in shop time (UTC+8)
+};
 
 export default function MyReturnsPage() {
   const { user } = useAuth();
@@ -24,7 +29,7 @@ export default function MyReturnsPage() {
   const [error, setError] = useState('');
 
   const mine = orders.filter((order) => order.customer_id === user?.id);
-  const eligible = mine.filter((order) => order.order_type === 'ONLINE' && ['DELIVERED', 'COMPLETED'].includes(order.status));
+  const eligible = mine.filter((order) => order.order_type === 'ONLINE' && ['DELIVERED', 'COMPLETED'].includes(order.status) && withinReturnWindow(order));
   const requestItems = selectedOrder ? items.filter((item) => item.order_id === selectedOrder.id) : [];
   const selectedItem = requestItems.find((item) => item.id === Number(itemId));
   const myReturns = useMemo(() => returns.filter((row) => row.customer_id === user?.id), [returns, user?.id]);
@@ -59,7 +64,7 @@ export default function MyReturnsPage() {
       {!eligible.length ? <p className="muted">Delivered or completed online orders can be submitted within 7 days.</p> : <Table
         columns={[
           { key: 'id', label: 'Order', render: (row) => <span className="mono">ORD-{row.id}</span> },
-          { key: 'created_at', label: 'Order date' },
+          { key: 'created_at', label: 'Order date', render: (row) => <span className="nowrap">{when(row.created_at)}</span> },
           { key: 'status', label: 'Status', render: (row) => <Badge tone={tone(row.status)}>{row.status}</Badge> },
           { key: 'total_amount', label: 'Total', align: 'right', render: (row) => rm(row.total_amount) },
           { key: 'action', label: '', align: 'right', render: (row) => <button className="btn btn-sm" onClick={() => startRequest(row)}>Request return</button> },
@@ -76,7 +81,7 @@ export default function MyReturnsPage() {
         { key: 'reason', label: 'Reason' },
         { key: 'refund_amount', label: 'Refund', align: 'right', render: (row) => row.refund_amount > 0 ? rm(row.refund_amount) : '—' },
         { key: 'status', label: 'Status', render: (row) => <Badge tone={tone(row.status)}>{row.status}</Badge> },
-        { key: 'created_at', label: 'Requested', render: (row) => dateLabel(row.created_at) },
+        { key: 'created_at', label: 'Requested', render: (row) => when(row.created_at) },
       ]} rows={myReturns} />
     </Card>
     <Modal open={!!selectedOrder} title={selectedOrder ? `Return request · ORD-${selectedOrder.id}` : ''} onClose={() => !busy && setSelectedOrder(null)} footer={<><button className="btn btn-ghost" disabled={busy} onClick={() => setSelectedOrder(null)}>Cancel</button><button className="btn" disabled={busy || !selectedItem || !description.trim()} onClick={submit}>{busy ? 'Submitting…' : 'Submit request'}</button></>}>

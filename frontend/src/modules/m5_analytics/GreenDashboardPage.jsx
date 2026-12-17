@@ -21,7 +21,8 @@ export default function GreenDashboardPage() {
   const deliveryCostFactor = factors.find((f) => f.id === 3)?.value ?? 0;
   const tripsSaved = batches.filter((b) => b.status === 'APPROVED').reduce((s, b) => s + (b.separate_trips - b.batched_trips), 0);
   const co2Trips = tripsSaved * tripFactor;
-  const metalKg = tradeIns.reduce((s, t) => s + t.weight_kg, 0);
+  const recycled = tradeIns.filter((t) => t.status === 'RECYCLED'); // same rule as /analytics/summary
+  const metalKg = recycled.reduce((s, t) => s + Number(t.weight_kg), 0);
   const receipts = orders.filter(order => !['CANCELLED', 'PENDING'].includes(order.status));
   const paperG = receipts.length * paperFactor;
   const deliveryCostSaved = tripsSaved * deliveryCostFactor;
@@ -42,7 +43,7 @@ export default function GreenDashboardPage() {
       <div className="grid grid-4 mb">
         <StatCard label="CO₂e avoided (delivery)" value={`${co2Trips.toFixed(1)} kg`} hint={`${tripsSaved} trip${tripsSaved === 1 ? "" : "s"} saved`} tone="green" />
         <StatCard label="Delivery cost saved" value={rm(deliveryCostSaved)} hint={`${rm(deliveryCostFactor)} / trip assumption`} tone="green" />
-        <StatCard label="Metal recycled" value={`${metalKg.toFixed(1)} kg`} hint={`${tradeIns.length} trade-ins`} tone="blue" />
+        <StatCard label="Metal recycled" value={`${metalKg.toFixed(1)} kg`} hint={`${recycled.length} recycled trade-in${recycled.length === 1 ? '' : 's'}`} tone="blue" />
         <StatCard label="Paper saved" value={`${paperG.toFixed(1)} g`} hint={`${receipts.length} paid receipts`} tone="accent" />
       </div>
 
@@ -52,7 +53,7 @@ export default function GreenDashboardPage() {
               {series.map((s) => (
                 <div key={s.label} className="vbar">
                   <span style={{ color: 'var(--ink)', fontWeight: 650 }}>{(s.value / 1000).toFixed(1)}k</span>
-                  <div className={`vbar-fill ${s.f ? 'forecast' : ''}`} style={{ height: `${(s.value / max) * 100}%` }} />
+                  <div className={`vbar-fill ${s.f ? 'forecast' : ''}`} style={{ height: `${(s.value / max) * 76}%` }} />
                   <span>{s.label}</span>
                 </div>
               ))}
@@ -78,11 +79,11 @@ export default function GreenDashboardPage() {
             { label: 'Paperless receipts', value: paperG / 1000 },
           ]} />
         </Card>
-        <Card title="Emission factors (editable, cite source)">
+        <Card title={readOnly ? 'Emission factors' : 'Emission factors (editable, cite source)'}>
           <Table
             columns={[
               { key: 'name', label: 'Factor' },
-              { key: 'value', label: 'Value', align: 'right', render: (r) => <input type="number" step="0.1" value={r.value} disabled={readOnly} style={{ width: 80, textAlign: 'right' }} onChange={(e) => setFactors(factors.map((f) => (f.id === r.id ? { ...f, value: Number(e.target.value) } : f)))} onBlur={async (e) => { if (readOnly) return; const saved = await api.put(`/emission-factors/${r.id}`, { value: Number(e.target.value) }); setFactors(factors.map((f) => (f.id === saved.id ? saved : f))); }} /> },
+              { key: 'value', label: 'Value', align: 'right', render: (r) => <input type="number" step="0.1" value={r.value} disabled={readOnly} aria-label={r.name} onFocus={(e) => { e.target.dataset.before = e.target.value; }} style={{ width: 80, textAlign: 'right' }} onChange={(e) => setFactors(factors.map((f) => (f.id === r.id ? { ...f, value: Number(e.target.value) } : f)))} onBlur={async (e) => { if (readOnly || e.target.value === e.target.dataset.before) return; const saved = await api.put(`/emission-factors/${r.id}`, { value: Number(e.target.value) }); setFactors(factors.map((f) => (f.id === saved.id ? saved : f))); }} /> },
               { key: 'unit', label: 'Unit', render: (r) => <span className="muted">{r.unit}</span> },
             ]}
             rows={factors}

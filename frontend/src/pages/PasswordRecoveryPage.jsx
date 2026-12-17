@@ -1,3 +1,4 @@
+import Logo from '../components/Logo.jsx';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Field } from '../components/ui.jsx';
@@ -26,8 +27,8 @@ export default function PasswordRecoveryPage({ reset = false }) {
     } catch (err) { setError(err.message); }
     finally { setBusy(false); }
   }
-  return <main className="recovery-page"><form className="login-form card" onSubmit={submit}>
-    <strong>X-One Motorsport</strong>
+  return <main className="recovery-page"><form className="login-form" onSubmit={submit}>
+    <Logo>Smart Moto-Hub</Logo>
     <h1>{reset ? 'Choose a new password' : 'Forgot your password?'}</h1>
     {message ? <p role="status">{message}</p> : reset && !token ? <p role="alert">Open the complete link in your recovery email.</p> : <>
       {reset ? <>
@@ -35,8 +36,8 @@ export default function PasswordRecoveryPage({ reset = false }) {
         <Field label="Confirm new password"><input type="password" autoComplete="new-password" required value={confirm} onChange={e => setConfirm(e.target.value)} /></Field>
       </> : <><p>Enter your customer account email to receive a password reset link.</p>
         <Field label="Email"><input required type="email" autoComplete="email" maxLength={120} value={email} onChange={e => setEmail(e.target.value)} /></Field></>}
-      {error && <p role="alert" className="account-error">{error}</p>}
-      <button className="btn" disabled={busy}>{busy ? 'Please wait…' : reset ? 'Save new password' : 'Send reset link'}</button>
+      {error && <p role="alert" className="form-error">{error}</p>}
+      <button className="btn btn-block" disabled={busy}>{busy ? 'Please wait…' : reset ? 'Save new password' : 'Send reset link'}</button>
     </>}
     {reset && !message && <Link to="/forgot-password" className="link-btn">Request another link</Link>}
     <Link to="/login" className="link-btn">Back to login</Link>

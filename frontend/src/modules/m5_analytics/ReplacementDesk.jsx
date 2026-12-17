@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import { useState } from 'react';
+import { toast } from '../../components/dialog.js';
 import { Card, Field, Modal } from '../../components/ui.jsx';
 import { api } from '../../api/client.js';
 import { useApi } from '../../hooks/useApi.js';
@@ -18,6 +19,7 @@ export default function ReplacementDesk({ staff = false }) {
       });
       setRows(rows.map(row => row.booking_id === saved.booking_id ? { ...row, ...saved, booking_status: 'COMPLETED' } : row));
       setItem(null);
+      toast('Inspection recorded');
     } catch { /* Shared alert displays the server message. */ }
     finally { setBusy(false); }
   }

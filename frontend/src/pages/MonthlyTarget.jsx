@@ -3,6 +3,8 @@ import { Card, Table } from '../components/ui.jsx';
 import { useApi, rm } from '../hooks/useApi.js';
 import { api } from '../api/client.js';
 
+const monthName = (month) => new Date(`${month}-01T00:00:00`).toLocaleDateString('en-MY', { month: 'long' });
+
 function change(current, previous, format) {
   const difference = current - previous;
   if (!difference) return 'No change';
@@ -28,25 +30,31 @@ export default function MonthlyTarget() {
     } catch (e) { setMessage(e.message); }
     finally { setSaving(false); }
   }
-  return <Card className="mb" title={`Monthly performance · ${report.month}`} actions={
-    !editing && <button className="btn btn-ghost" onClick={() => { setDraft(target ?? ''); setEditing(true); setMessage(''); }}>
-      {target ? 'Edit sales target' : 'Set sales target'}</button>}>
-    {editing && <form className="toolbar" onSubmit={save}><label>Monthly sales target (RM)
-      <input type="number" required autoFocus min=".01" max="999999999999.99" step=".01" value={draft} onChange={e => setDraft(e.target.value)} /></label>
-      <button className="btn" disabled={saving}>Save target</button>
-      <button type="button" className="btn btn-ghost" disabled={saving} onClick={() => setEditing(false)}>Cancel</button></form>}
-    {message && <p role="status">{message}</p>}
-    <h3>{rm(current.sales)} {target ? `of ${rm(target)} achieved` : 'in sales this month'}</h3>
-    {target && <><progress aria-label="Monthly sales target achieved" max="100" value={Math.min(100, percentage)} style={{width:'100%', accentColor:'var(--accent)'}} />
-      <p>{percentage.toFixed(1)}% achieved · {current.sales >= target ? 'Target reached' : rm(target - current.sales) + ' remaining'}</p></>}
-    <Table columns={[
-      { key:'metric', label:'Measure' }, { key:'current', label:'This month to date' },
-      { key:'previous', label:'Last month to same point' }, { key:'change', label:'Change' },
-      { key:'full', label:`Full month · ${report.previous_month}` },
-    ]} rows={[
-      {metric:'Sales', current:rm(current.sales), previous:rm(previous.sales), change:change(current.sales, previous.sales, rm), full:rm(full.sales)},
-      {metric:'Workshop bookings', current:current.bookings, previous:previous.bookings, change:change(current.bookings, previous.bookings, String), full:full.bookings},
-    ]} />
-    <small className="muted">Through {report.through} Malaysia time. Sales include paid POS and online order totals by order date. Bookings count confirmed or completed appointments by workshop time.</small>
-  </Card>;
+  return <div className="target-row mb">
+    <section className="target-hero">
+      <header><h2>Sales in {monthName(report.month)}</h2>
+        {!editing && <button type="button" className="btn btn-ink btn-sm" onClick={() => { setDraft(target ?? ''); setEditing(true); setMessage(''); }}>{target ? 'Edit sales target' : 'Set sales target'}</button>}</header>
+      <p className="target-figure">{rm(current.sales)}</p>
+      {target ? <>
+        <div className="target-track" role="progressbar" aria-label="Monthly sales target achieved" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.min(100, Math.round(percentage))}><span style={{ width: `${Math.min(100, percentage)}%` }} /></div>
+        <p>{percentage.toFixed(1)}% of {rm(target)} · {current.sales >= target ? 'target reached' : `${rm(target - current.sales)} to go`}</p>
+      </> : !editing && <p>No target set for this month yet.</p>}
+      {editing && <form className="target-form" onSubmit={save}><label htmlFor="sales-target">Monthly sales target (RM)</label>
+        <input id="sales-target" type="number" required autoFocus min=".01" max="999999999999.99" step=".01" value={draft} onChange={e => setDraft(e.target.value)} />
+        <button className="btn btn-ink" disabled={saving}>Save target</button>
+        <button type="button" className="btn btn-line" disabled={saving} onClick={() => setEditing(false)}>Cancel</button></form>}
+      {message && <p role="status">{message}</p>}
+    </section>
+    <Card title="Compared with last month">
+      <Table columns={[
+        { key:'metric', label:'Measure' }, { key:'current', label:'This month', align:'right' },
+        { key:'previous', label:'Last month, same point', align:'right' }, { key:'change', label:'Change', align:'right' },
+        { key:'full', label:`All of ${monthName(report.previous_month)}`, align:'right' },
+      ]} rows={[
+        {metric:'Sales', current:rm(current.sales), previous:rm(previous.sales), change:change(current.sales, previous.sales, rm), full:rm(full.sales)},
+        {metric:'Workshop bookings', current:current.bookings, previous:previous.bookings, change:change(current.bookings, previous.bookings, String), full:full.bookings},
+      ]} />
+      <small className="muted">Up to {report.through}, Malaysia time. Sales are paid POS and online orders by order date. Bookings are confirmed or completed appointments by workshop time.</small>
+    </Card>
+  </div>;
 }
