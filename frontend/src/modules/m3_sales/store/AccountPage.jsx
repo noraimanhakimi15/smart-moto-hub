@@ -51,7 +51,10 @@ export default function AccountPage() {
   };
   const changePassword = async (event) => {
     event.preventDefault(); setError(''); setNotice('');
-    try { await api.post('/users/me/password', password); setPassword({ current_password: '', new_password: '' }); setNotice('Password updated.'); }
+    try {
+      const result = await api.post('/users/me/password', password);
+      if (result.access_token) login(user, result.access_token);
+      setPassword({ current_password: '', new_password: '' }); setNotice('Password updated.'); }
     catch (e) { setError(e.message); }
   };
   const saveAddress = async (event) => {

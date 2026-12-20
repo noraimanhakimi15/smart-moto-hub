@@ -10,7 +10,7 @@ const tone = (status) => ({ REQUESTED: 'amber', APPROVED: 'blue', REJECTED: 'red
 // Same 7-day rule as the server, so old orders do not offer a return that will be refused.
 const withinReturnWindow = (order) => {
   const from = new Date(`${String(order.delivered_at ?? order.created_at).slice(0, 19).replace(' ', 'T')}Z`).getTime();
-  return from >= Date.now() + 8 * 3600e3 - 7 * 864e5; // stored in shop time (UTC+8)
+  return from >= Date.now() + (order.delivered_at ? 8 * 3600e3 : 0) - 7 * 864e5;
 };
 
 export default function MyReturnsPage() {

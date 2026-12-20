@@ -36,7 +36,7 @@ export const when = (value) => {
 // Order totals per shop day for the last `days` days, with empty days kept as zero.
 export const salesByDay = (orders, days) => {
   const totals = {};
-  orders.forEach((order) => { if (!['PENDING', 'CANCELLED'].includes(order.status)) { const day = shopDay(order.created_at); totals[day] = (totals[day] ?? 0) + Number(order.total_amount); } });
+  orders.forEach((order) => { if (!['PENDING', 'CANCELLED'].includes(order.status)) { const day = shopDay(order.created_at); totals[day] = (totals[day] ?? 0) + Number(order.net_sales ?? order.total_amount); } });
   const end = new Date(`${today()}T00:00:00Z`).getTime();
   return Array.from({ length: days }, (_, i) => new Date(end - (days - 1 - i) * 864e5).toISOString().slice(0, 10))
     .map((day) => ({ label: dayLabel(day), value: totals[day] ?? 0 }));

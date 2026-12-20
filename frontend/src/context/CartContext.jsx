@@ -1,16 +1,23 @@
 import { useEffect, useState } from 'react';
+import { useAuth } from './auth.js';
 import { CartContext } from './cart.js';
 
 // Shared by POS (staff) and Online Store (customer) — both belong to Module 3.
 
 export function CartProvider({ children }) {
+  const { user } = useAuth();
+  const storageKey = user ? 'smh_cart_' + user.id : 'smh_cart_guest';
+  return <SessionCart key={storageKey} storageKey={storageKey}>{children}</SessionCart>;
+}
+
+function SessionCart({ children, storageKey }) {
   // [{ product, quantity, selected_options, key }], kept for this browser tab so a refresh does not empty the cart
   const [items, setItems] = useState(() => {
-    try { return JSON.parse(sessionStorage.getItem('smh_cart')) ?? []; } catch { return []; }
+    try { return JSON.parse(sessionStorage.getItem(storageKey)) ?? []; } catch { return []; }
   });
   useEffect(() => {
-    try { sessionStorage.setItem('smh_cart', JSON.stringify(items)); } catch { /* ignore */ }
-  }, [items]);
+    try { sessionStorage.setItem(storageKey, JSON.stringify(items)); } catch { /* ignore */ }
+  }, [items, storageKey]);
 
   const add = (product, quantity = 1, selected_options = {}) => setItems((prev) => {
     const options = Object.keys(selected_options).length ? selected_options : Object.fromEntries(Object.entries(product.variant_options ?? {}).map(([name, values]) => [name, values[0] ?? '']));

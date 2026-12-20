@@ -74,7 +74,7 @@ export default function CartPage() {
       if (!checkoutOrderId) {
         if (delivery === 'COURIER' && !addressComplete) throw new Error('Complete the delivery address and phone number before paying.');
         const order = await api.post('/orders', {
-          order_type: 'ONLINE', redeemed_points: redeem, invoice_request: buyer, delivery_method: delivery, payment_method: 'FPX',
+          order_type: 'ONLINE', expected_total_sen: Math.round(due * 100), redeemed_points: redeem, invoice_request: buyer, delivery_method: delivery, payment_method: 'FPX',
           ...(delivery === 'COURIER' ? { shipping_address: shippingAddress, shipping_phone: address.phone.trim() } : {}),
           items: items.map((i) => ({ product_id: i.product.id, quantity: i.quantity, selected_options: i.selected_options })),
         });
@@ -118,7 +118,8 @@ export default function CartPage() {
       <h1>Demo payment complete</h1>
       <p className="muted">{bank ? `Simulated payment via ${bank} is confirmed.` : 'Payment with points is confirmed.'} Your order is now processing while the seller prepares it. {delivery === 'PICKUP' ? 'Check your inbox for the ready-for-pickup notice before coming to the shop.' : 'Check My Orders for the tracking number after the seller ships it.'} No live bank charge or LHDN submission occurred.</p>
       <p className="mono">Order ref: ORD-{orderId}</p>
-      <div style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+        <Link className="btn" to={`/shop/book?order=${orderId}`}>Book installation</Link>
         <Link className="btn" to={`/shop/book?trade=1&order=${orderId}`}>Book trade-in inspection</Link>
         <Link to={`/shop/receipts/${orderId}`} className="btn">View receipt</Link>
         <Link to="/shop/orders" className="btn btn-ghost">View my orders</Link>

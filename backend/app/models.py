@@ -92,6 +92,10 @@ class Supplier(db.Model):
 
 
 class Product(db.Model):
+    @property
+    def current_price(self):
+        return self.promo_price if self.promo_price is not None and 0 < self.promo_price < self.selling_price else self.selling_price
+
     __tablename__ = "products"
     id = db.Column(mysql.INTEGER(unsigned=True), primary_key=True)
     sku = db.Column(db.String(40), unique=True, nullable=False)
@@ -142,6 +146,12 @@ class StockMovement(db.Model):
     reference = db.Column(db.String(60))
     note = db.Column(db.String(255))
     created_at = db.Column(db.DateTime, nullable=False, server_default=func.now())
+
+
+class MonthlySalesTarget(db.Model):
+    __tablename__ = "monthly_sales_targets"
+    target_month = db.Column(db.Date, primary_key=True)
+    amount = db.Column(db.Numeric(14, 2), nullable=False)
 
 
 class SalesOrder(db.Model):

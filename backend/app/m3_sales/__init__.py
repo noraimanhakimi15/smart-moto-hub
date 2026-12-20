@@ -1,5 +1,5 @@
 from decimal import Decimal, InvalidOperation
-from datetime import datetime, time, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 import json
 from urllib.parse import urlparse
 
@@ -8,6 +8,7 @@ from flask import Blueprint, current_app, jsonify, request
 from flask_jwt_extended import get_jwt, jwt_required
 
 from ..extensions import db
+from ..reporting import sales_rows
 from ..models import ReplacementInspection, EInvoice, LoyaltyTransaction, OrderItem, Product, ReturnRequest, SalesOrder, ServiceBooking, StockMovement, User
 from ..utils import current_user_id, notify_roles, notify_user, record_audit, role_required, to_dict
 
@@ -43,6 +44,46 @@ def expire_pending_bookings():
         db.session.commit()
 
 
+@bp.post("/bookings/<int:booking_id>/complete")
+@role_required("staff", "manager")
+def complete_service(booking_id):
+    booking = ServiceBooking.query.filter_by(id=booking_id).with_for_update().first()
+    if not booking or booking.staff_id != current_user_id():
+        return jsonify(error="Assigned booking not found"), 404
+    if booking.service_type == "Trade-in inspection":
+        return jsonify(error="Record the inspection outcome at the inspection desk"), 409
+    if booking.status == "COMPLETED":
+        return jsonify(to_dict(booking))
+    if booking.status != "CONFIRMED" or not booking.scheduled_at or booking.scheduled_at > datetime.now(_SHOP_TZ).replace(tzinfo=None):
+        return jsonify(error="Complete confirmed work only after the appointment starts"), 409
+    booking.status = "COMPLETED"
+    record_audit("UPDATE", "service_bookings", booking.id, "Workshop service completed")
+    notify_user(booking.customer_id, "booking", "Workshop service complete",
+                f"BK-{booking.id}: your {booking.service_type} is complete.",
+                entity_type="booking", entity_id=booking.id, link="/shop/bookings")
+    db.session.commit()
+    return jsonify(to_dict(booking))
+
+
+@bp.post("/bookings/<int:booking_id>/simulate-refund")
+@role_required("manager")
+def refund_deposit(booking_id):
+    booking = ServiceBooking.query.filter_by(id=booking_id).with_for_update().first()
+    if not booking:
+        return jsonify(error="Booking not found"), 404
+    if booking.deposit_status == "REFUNDED":
+        return jsonify(to_dict(booking))
+    if booking.status not in ("REJECTED", "CANCELLED") or booking.deposit_status != "REFUND_PENDING":
+        return jsonify(error="No deposit refund is pending"), 409
+    booking.deposit_status = "REFUNDED"
+    record_audit("UPDATE", "service_bookings", booking.id, "Demo deposit refund recorded")
+    notify_user(booking.customer_id, "booking", "Deposit refunded",
+                f"BK-{booking.id}: the RM {booking.deposit_amount:.2f} deposit refund was simulated.",
+                entity_type="booking", entity_id=booking.id, link="/shop/bookings")
+    db.session.commit()
+    return jsonify(to_dict(booking))
+
+
 @bp.get("/bookings")
 @jwt_required()
 def list_bookings():
@@ -56,7 +97,8 @@ def list_bookings():
             query = query.filter((ServiceBooking.staff_id == current_user_id()) | (ServiceBooking.status == "PENDING"))
     else:
         return jsonify(error="Forbidden"), 403
-    query = query.order_by(ServiceBooking.scheduled_at.is_(None), ServiceBooking.scheduled_at, ServiceBooking.requested_at)
+    query = query.order_by(ServiceBooking.status.in_(["PENDING", "CONFIRMED"]).desc(),
+                           (ServiceBooking.deposit_status == "REFUND_PENDING").desc(), ServiceBooking.scheduled_at.is_(None), ServiceBooking.requested_at.desc())
     return jsonify([to_dict(row) for row in query.limit(1000).all()])
 
 
@@ -79,17 +121,17 @@ def create_booking():
             return jsonify(error="Choose a future date and time"), 400
         if requested.date() > (current + timedelta(days=90)).date():
             return jsonify(error="Bookings can be requested up to 90 days ahead"), 400
-        if requested.weekday() == 6 or requested.minute != 0 or requested.second or requested.hour not in _BOOKING_START_HOURS:
+        if requested.weekday() == 6 or requested.minute or requested.second or requested.microsecond or requested.hour not in _BOOKING_START_HOURS:
             return jsonify(error="Choose an available Monday–Saturday hourly slot between 10:00 and 17:00"), 400
         bike_year = int(data["bike_year"]) if data.get("bike_year") else None
         order_id = int(data["order_id"]) if data.get("order_id") else None
     except (TypeError, ValueError):
         return jsonify(error="Choose a valid future date and time and bike year"), 400
-    order = db.session.get(SalesOrder, order_id) if order_id else None
+    order = SalesOrder.query.filter_by(id=order_id).with_for_update().first() if order_id else None
     if order_id and (not order or order.customer_id != current_user_id() or order.status not in {"PAID", "PROCESSING", "READY_FOR_PICKUP", "SHIPPED", "DELIVERED", "COMPLETED"}):
         return jsonify(error="Choose one of your paid orders for complimentary installation"), 400
     inspection = None
-    if data["service_type"] == "Trade-in inspection":
+    if str(data["service_type"]).strip() == "Trade-in inspection":
         part = str(data.get("part_name") or "").strip()
         if not order or not part or len(part) > 150:
             return jsonify(error="Select your paid replacement order and name the old motorcycle part"), 400
@@ -160,6 +202,8 @@ def decide_booking(booking_id):
         booking.status = "REJECTED"
         if booking.deposit_status == "PAID":
             booking.deposit_status = "REFUND_PENDING"
+        elif booking.deposit_status == "DUE":
+            booking.deposit_status = "NOT_REQUIRED"
     elif decision == "CONFIRMED":
         if booking.service_type == "Trade-in inspection" and get_jwt().get("role") != "staff":
             return jsonify(error="A staff inspector must claim this appointment"), 403
@@ -170,13 +214,13 @@ def decide_booking(booking_id):
             scheduled = datetime.fromisoformat(str(data.get("scheduled_at") or booking.requested_at.isoformat()))
             if scheduled.tzinfo:
                 scheduled = scheduled.astimezone(_SHOP_TZ).replace(tzinfo=None)
-            if duration < 15 or duration > 480 or scheduled <= datetime.now(_SHOP_TZ).replace(tzinfo=None):
+            now = datetime.now(_SHOP_TZ).replace(tzinfo=None)
+            if duration < 15 or duration > 480 or scheduled <= now or scheduled.date() > (now + timedelta(days=90)).date():
                 raise ValueError
-            if scheduled.weekday() == 6 or scheduled.minute != 0 or scheduled.hour not in _BOOKING_START_HOURS:
+            if scheduled.weekday() == 6 or scheduled.minute or scheduled.second or scheduled.microsecond or scheduled.hour not in _BOOKING_START_HOURS:
                 raise ValueError
-            if end_time := (scheduled + timedelta(minutes=duration)).time():
-                if end_time > time(18, 0):
-                    raise ValueError
+            if scheduled + timedelta(minutes=duration) > scheduled.replace(hour=18, minute=0, second=0, microsecond=0):
+                raise ValueError
         except (TypeError, ValueError):
             return jsonify(error="Choose a future shop slot and duration from 15 to 480 minutes"), 400
         end = scheduled + timedelta(minutes=duration)
@@ -228,6 +272,9 @@ def expire_unpaid_orders():
                                      SalesOrder.created_at <= cutoff).with_for_update().all()
     for order in orders:
         order.status = "CANCELLED"
+        notify_user(order.customer_id, "sales", "Payment window expired",
+                    f"ORD-{order.id} was cancelled after three minutes without payment. No payment was taken.",
+                    entity_type="order", entity_id=order.id, link="/shop/orders")
         EInvoice.query.filter_by(order_id=order.id).update({"status": "VOID (sandbox)"})
     if orders:
         db.session.commit()
@@ -238,19 +285,20 @@ def expire_unpaid_orders():
 def list_orders():
     expire_unpaid_orders()
     role = get_jwt().get("role")
-    query = SalesOrder.query.order_by(SalesOrder.id)
+    query = SalesOrder.query.order_by(SalesOrder.id.desc())
     if role == "customer":
         query = query.filter_by(customer_id=current_user_id())
     elif role == "staff":
         query = query.filter((SalesOrder.order_type == "ONLINE") | (SalesOrder.staff_id == current_user_id()))
     elif role not in {"admin", "manager", "staff", "boss"}:
         return jsonify(error="Forbidden"), 403
-    return jsonify([to_dict(row) for row in query.limit(1000).all()])
+    return jsonify(sales_rows(query.limit(1000).all()))
 
 
 @bp.get("/sales-report/data")
 @role_required("manager", "staff", "boss")
 def sales_report_data():
+    expire_unpaid_orders()
     role = get_jwt().get("role")
     query = SalesOrder.query
     selected_staff = request.args.get("staff_id", type=int)
@@ -262,22 +310,24 @@ def sales_report_data():
         query = query.filter(SalesOrder.order_type == request.args["channel"])
     if request.args.get("status"):
         query = query.filter(SalesOrder.status == request.args["status"])
-    if request.args.get("date_from"):
-        try:
-            query = query.filter(SalesOrder.created_at >= datetime.fromisoformat(request.args["date_from"]))
-        except ValueError:
-            return jsonify(error="Invalid start date"), 400
-    if request.args.get("date_to"):
-        try:
-            query = query.filter(SalesOrder.created_at < (datetime.fromisoformat(request.args["date_to"]) + timedelta(days=1)))
-        except ValueError:
-            return jsonify(error="Invalid end date"), 400
-    orders = query.order_by(SalesOrder.created_at.desc()).limit(2000).all()
+    # The date picker shows Malaysian calendar days. Orders store UTC.
+    try:
+        start, end = [datetime.strptime(request.args[key], "%Y-%m-%d") if request.args.get(key) else None
+                      for key in ("date_from", "date_to")]
+        if start and end and start > end:
+            return jsonify(error="Start date must be on or before the end date"), 400
+        if start:
+            query = query.filter(SalesOrder.created_at >= start - timedelta(hours=8))
+        if end:
+            query = query.filter(SalesOrder.created_at < end + timedelta(hours=16))
+    except (ValueError, OverflowError):
+        return jsonify(error="Choose valid report dates"), 400
+    orders = query.order_by(SalesOrder.created_at.desc()).all()
     ids = [row.id for row in orders]
     items = OrderItem.query.filter(OrderItem.order_id.in_(ids)).all() if ids else []
     products = Product.query.filter(Product.id.in_({row.product_id for row in items})).all() if items else []
     staff = User.query.join(User.role).filter_by(name="staff").order_by(User.full_name).all()
-    return jsonify(orders=[to_dict(row) for row in orders], items=[to_dict(row) for row in items], products=[{"id": row.id, "name": row.name} for row in products], staff=[{"id": row.id, "full_name": row.full_name} for row in staff])
+    return jsonify(orders=sales_rows(orders), items=[to_dict(row) for row in items], products=[{"id": row.id, "name": row.name} for row in products], staff=[{"id": row.id, "full_name": row.full_name} for row in staff])
 
 
 def wallet_balance(user_id, lock=False):
@@ -333,6 +383,8 @@ def create_order():
         normalized[key] = (normalized.get(key, (0, options))[0] + quantity, options)
 
     delivery = data.get("delivery_method", "PICKUP")
+    if order_type == "POS":
+        delivery = "PICKUP"
     if order_type == "ONLINE" and delivery not in {"PICKUP", "COURIER"}:
         return jsonify(error="Choose PICKUP or COURIER delivery"), 400
     shipping_address = str(data.get("shipping_address") or "").strip()
@@ -355,7 +407,7 @@ def create_order():
             if product is None:
                 db.session.rollback()
                 return jsonify(error=f"Product {product_id} is unavailable"), 404
-            if order_type == "POS" and product.stock_qty < product_quantities[product_id]:
+            if product.stock_qty < product_quantities[product_id]:
                 db.session.rollback()
                 return jsonify(error=f"Not enough stock for {product.name}"), 409
             checked_products[product_id] = product
@@ -366,7 +418,7 @@ def create_order():
             if set(options) != set(available_options) or any(key not in available_options or value not in available_options[key] for key, value in options.items()):
                 db.session.rollback()
                 return jsonify(error=f"Choose valid options for {product.name}"), 400
-            unit_price = Decimal(str(product.promo_price if product.promo_price is not None and product.promo_price < product.selling_price else product.selling_price))
+            unit_price = Decimal(str(product.current_price))
             subtotal += unit_price * quantity
             loaded.append((product, quantity, options, unit_price))
 
@@ -376,6 +428,8 @@ def create_order():
         if redeem and redeem > wallet_balance(current_user_id()):
             return jsonify(error="Insufficient points. Review your cart."), 409
         total = subtotal - Decimal(redeem) / 100 + shipping
+        if "expected_total_sen" in data and data["expected_total_sen"] != int(total * 100):
+            return jsonify(error="The price or delivery fee has changed. Refresh the catalogue and review your cart."), 409
         order = SalesOrder(
             customer_id=current_user_id() if order_type == "ONLINE" else None,
             staff_id=current_user_id() if order_type == "POS" else None,
@@ -426,7 +480,7 @@ def simulate_payment(order_id):
         return jsonify(error="Order not found"), 404
     if role == "customer" and order.customer_id != current_user_id():
         return jsonify(error="Order not found"), 404
-    if role not in {"customer", "admin", "manager", "staff"}:
+    if role != "customer":
         return jsonify(error="Forbidden"), 403
     if order.order_type != "ONLINE":
         return jsonify(error="Only pending online orders can be paid"), 409
@@ -446,7 +500,7 @@ def simulate_payment(order_id):
     for item in items:
         quantities[item.product_id] = quantities.get(item.product_id, 0) + item.quantity
     products = []
-    for product_id, quantity in quantities.items():
+    for product_id, quantity in sorted(quantities.items()):
         product = Product.query.filter_by(id=product_id, is_active=True).with_for_update().first()
         if not product or product.stock_qty < quantity:
             db.session.rollback()
@@ -518,7 +572,7 @@ def create_return_request(order_id):
         return jsonify(error="Order not found"), 404
     if order.order_type != "ONLINE" or order.status not in {"DELIVERED", "COMPLETED"}:
         return jsonify(error="Returns can be requested after an online order is delivered or completed"), 409
-    cutoff = order.delivered_at or order.created_at
+    cutoff = order.delivered_at or (order.created_at + timedelta(hours=8))
     now = datetime.now(_SHOP_TZ).replace(tzinfo=None)
     if cutoff and cutoff < now - timedelta(days=7):
         return jsonify(error="Demo return requests must be submitted within 7 days of delivery or completion"), 409
@@ -676,7 +730,7 @@ def update_order(order_id):
             return jsonify(error="Only a processing shop-pickup order can be marked ready for pickup"), 409
     elif status == "SHIPPED":
         tracking_number = str(data.get("tracking_number") or "").strip()
-        if order.order_type != "ONLINE" or order.delivery_method != "COURIER" or order.status != "PROCESSING":
+        if order.order_type != "ONLINE" or order.delivery_method != "COURIER" or order.status not in {"PAID", "PROCESSING"}:
             return jsonify(error="Only a processing courier order can be marked shipped"), 409
         if not tracking_number or len(tracking_number) > 100:
             return jsonify(error="Enter a valid tracking number before shipping"), 400
@@ -691,18 +745,32 @@ def update_order(order_id):
             return jsonify(error="A shop-pickup order can be completed only after it is marked ready for pickup"), 409
         if order.order_type == "ONLINE" and order.delivery_method == "COURIER" and order.status not in {"DELIVERED", "COMPLETED"}:
             return jsonify(error="A courier order must be marked delivered before completion"), 409
+        if order.delivery_method == "PICKUP":
+            # Use the same local handover timestamp as a courier delivery.
+            order.delivered_at = datetime.now(_SHOP_TZ).replace(tzinfo=None)
         if order.status in {"PENDING", "CANCELLED"}:
             return jsonify(error="Pay the online order before completing it"), 409
     elif status == "CANCELLED" and order.status in {"COMPLETED", "SHIPPED", "DELIVERED"}:
         return jsonify(error="This order can no longer be cancelled at its current fulfilment stage"), 409
     if status == "CANCELLED" and order.status in {"PAID", "PROCESSING", "READY_FOR_PICKUP"}:
+        bookings = ServiceBooking.query.filter_by(order_id=order.id).with_for_update().all()
+        if any(b.status == "COMPLETED" for b in bookings):
+            return jsonify(error="This order has completed workshop work. Review it with the manager."), 409
+        for booking in bookings:
+            if booking.status in ("PENDING", "CONFIRMED"):
+                booking.status = "CANCELLED"
+                record_audit("UPDATE", "service_bookings", booking.id, "Linked order cancelled")
+                for uid, link in [(booking.customer_id, "/shop/bookings"), (booking.staff_id, "/admin/bookings")]:
+                    if uid:
+                        notify_user(uid, "booking", "Booking cancelled", f"BK-{booking.id} was cancelled with ORD-{order.id}.",
+                                    entity_type="booking", entity_id=booking.id, link=link)
         if order.customer_id:
             User.query.filter_by(id=order.customer_id).with_for_update().one()
             earned = LoyaltyTransaction.query.filter_by(reference=f"ORDER-{order.id}").first()
             wallet_entry(order, order.redeemed_points, "Discount returned on cancellation", f"CANCEL-REDEEM-{order.id}")
             wallet_entry(order, -earned.points if earned else 0, "Purchase points reversed", f"CANCEL-EARN-{order.id}")
         for item in OrderItem.query.filter_by(order_id=order.id).all():
-            product = db.session.get(Product, item.product_id)
+            product = Product.query.filter_by(id=item.product_id).with_for_update().first()
             if product:
                 product.stock_qty += item.quantity
                 db.session.add(StockMovement(
@@ -710,9 +778,6 @@ def update_order(order_id):
                     movement_type="IN", quantity=item.quantity,
                     reference=f"ORD-{order.id}", note="Order cancelled; stock returned",
                 ))
-        invoice = EInvoice.query.filter_by(order_id=order.id).first()
-        if invoice:
-            invoice.status = "VOID (sandbox)"
     if status == "CANCELLED":
         EInvoice.query.filter_by(order_id=order.id).update({"status": "VOID (sandbox)"})
     order.status = status
@@ -740,7 +805,7 @@ def update_order(order_id):
 @jwt_required()
 def list_order_items():
     role = get_jwt().get("role")
-    query = OrderItem.query.order_by(OrderItem.id)
+    query = OrderItem.query.order_by(OrderItem.id.desc())
     if role == "customer":
         query = query.join(SalesOrder, OrderItem.order_id == SalesOrder.id).filter(
             SalesOrder.customer_id == current_user_id()
@@ -755,8 +820,9 @@ def list_order_items():
 @bp.get("/e-invoices")
 @jwt_required()
 def list_invoices():
+    expire_unpaid_orders()
     role = get_jwt().get("role")
-    query = EInvoice.query.filter(EInvoice.status != "REQUESTED").order_by(EInvoice.id)
+    query = EInvoice.query.filter(EInvoice.status != "REQUESTED").order_by(EInvoice.id.desc())
     if role == "customer":
         query = query.join(SalesOrder, EInvoice.order_id == SalesOrder.id).filter(
             SalesOrder.customer_id == current_user_id()
@@ -809,13 +875,17 @@ def replacement_inspections():
 @bp.post("/replacement-inspections/<int:booking_id>/decision")
 @role_required("staff")
 def inspect_replacement(booking_id):
+    # Lock the order first, matching the cancellation path.
+    order_id = db.session.query(ServiceBooking.order_id).filter_by(id=booking_id, staff_id=current_user_id()).scalar()
+    if not order_id:
+        return jsonify(error="Assigned inspection not found"), 404
+    order = SalesOrder.query.filter_by(id=order_id).with_for_update().first()
     b = ServiceBooking.query.filter_by(id=booking_id, staff_id=current_user_id()).with_for_update().first()
     row = ReplacementInspection.query.filter_by(booking_id=booking_id).with_for_update().first()
     if not b or not row:
         return jsonify(error="Assigned inspection not found"), 404
     if row.outcome:
         return jsonify(error="This inspection has already been recorded"), 409
-    order = SalesOrder.query.filter_by(id=b.order_id).with_for_update().first()
     if not order or order.status in ("PENDING", "CANCELLED") or b.status != "CONFIRMED":
         return jsonify(error="A paid replacement order and a confirmed appointment are required"), 409
     data = request.get_json(silent=True) or {}

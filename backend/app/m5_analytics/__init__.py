@@ -2,12 +2,12 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from calendar import monthrange
-from sqlalchemy import text, func
 
 from flask import Blueprint, jsonify, request
 
 from ..extensions import db
-from ..models import BatchOrder, ChatLog, EmissionFactor, OrderItem, Product, SalesOrder, Supplier, TradeIn, ServiceBooking, ReturnRequest
+from ..reporting import net_revenue, refund_totals
+from ..models import MonthlySalesTarget, BatchOrder, ChatLog, EmissionFactor, OrderItem, Product, SalesOrder, Supplier, TradeIn, ServiceBooking, ReturnRequest
 from ..utils import current_user_id, record_audit, register_crud, role_required, to_dict
 
 bp = Blueprint("m5_analytics", __name__, url_prefix="/api")
@@ -77,8 +77,9 @@ def analytics_summary():
         SalesOrder.status.in_(recognized_statuses)
     ).all()
     revenue_by_month = defaultdict(Decimal)
+    refunds = refund_totals([order.id for order in orders])
     for order in orders:
-        revenue_by_month[order.created_at.strftime("%Y-%m")] += Decimal(str(order.total_amount))
+        revenue_by_month[(order.created_at + timedelta(hours=8)).strftime("%Y-%m")] += order.total_amount - refunds.get(order.id, 0)
     months = sorted(revenue_by_month)
     history = [{"month": month, "revenue": float(revenue_by_month[month])} for month in months]
     recent = [entry["revenue"] for entry in history[-3:]]
@@ -87,7 +88,7 @@ def analytics_summary():
     if len(history) >= 2 and history[-2]["revenue"]:
         revenue_change = round((history[-1]["revenue"] - history[-2]["revenue"]) / history[-2]["revenue"] * 100, 1)
     cost = sum((Decimal(str(item.unit_cost)) * item.quantity for item in items), Decimal("0"))
-    revenue = sum((Decimal(str(order.total_amount)) for order in orders), Decimal("0"))
+    revenue = sum(revenue_by_month.values(), Decimal("0"))
     approved = BatchOrder.query.filter_by(status="APPROVED").all()
     trip_factor = EmissionFactor.query.filter_by(id=1).first()
     trips_saved = sum(max(0, row.separate_trips - row.batched_trips) for row in approved)
@@ -121,8 +122,7 @@ def dashboard_summary():
     expire_pending_bookings()
     from flask_jwt_extended import get_jwt
     role = get_jwt().get("role")
-    today = date.today()
-    start_of_month = today.replace(day=1)
+    start_of_month = datetime.now(SHOP_ZONE).replace(day=1, hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc).replace(tzinfo=None)
     recent_query = SalesOrder.query
     month_query = SalesOrder.query
     if role == "staff":
@@ -132,8 +132,8 @@ def dashboard_summary():
     month_orders = month_query.filter(
         SalesOrder.created_at >= start_of_month,
         SalesOrder.status.in_(["PAID", "PROCESSING", "READY_FOR_PICKUP", "SHIPPED", "DELIVERED", "COMPLETED"]),
-    ).all()
-    revenue = sum((Decimal(str(order.total_amount)) for order in month_orders), Decimal("0"))
+    )
+    revenue = net_revenue(month_orders)
     low_stock = Product.query.filter(
         Product.is_active.is_(True), Product.stock_qty <= Product.reorder_level
     ).count()
@@ -142,7 +142,7 @@ def dashboard_summary():
     return jsonify({
         "recent_orders": [to_dict(order) for order in reversed(orders)],
         "month_revenue": float(revenue),
-        "month_order_count": len(month_orders),
+        "month_order_count": month_orders.count(),
         "low_stock_count": low_stock,
         "chat_count_week": ChatLog.query.filter(ChatLog.created_at >= week_start).count(),
         "trips_saved": sum(max(0, batch.separate_trips - batch.batched_trips) for batch in approved),
@@ -181,6 +181,8 @@ def delete_batch(batch_id):
 @bp.get("/owner/briefing")
 @role_required("boss")
 def owner_briefing():
+    from ..m3_sales import expire_pending_bookings
+    expire_pending_bookings()
     today = datetime.now(timezone(timedelta(hours=8))).date()
     # Service appointments store local workshop time.
     appointments = ServiceBooking.query.filter(
@@ -206,13 +208,13 @@ SALES_STATUSES = ("PAID", "PROCESSING", "READY_FOR_PICKUP", "SHIPPED", "DELIVERE
 
 
 def monthly_activity(start, end):
-    # orders.created_at is a TIMESTAMP in the session timezone. Appointments
+    # Orders are recorded in UTC by create_order. Appointments
     # use a DATETIME containing the workshop's local clock time.
-    sales = db.session.query(func.sum(SalesOrder.total_amount)).filter(
+    sales = net_revenue(SalesOrder.query.filter(
         SalesOrder.status.in_(SALES_STATUSES),
-        SalesOrder.created_at >= func.from_unixtime(start.timestamp()),
-        SalesOrder.created_at < func.from_unixtime(end.timestamp()),
-    ).scalar()
+        SalesOrder.created_at >= start.astimezone(timezone.utc).replace(tzinfo=None),
+        SalesOrder.created_at < end.astimezone(timezone.utc).replace(tzinfo=None),
+    ))
     bookings = ServiceBooking.query.filter(
         ServiceBooking.status.in_(("CONFIRMED", "COMPLETED")),
         ServiceBooking.scheduled_at >= start.replace(tzinfo=None),
@@ -241,12 +243,18 @@ def monthly_target():
                 raise ValueError
         except (InvalidOperation, ValueError):
             return jsonify(error="Enter a positive target in RM with up to two decimal places."), 400
-        db.session.execute(text("INSERT INTO monthly_sales_targets (target_month, amount) VALUES (:month,:amount) "
-                                "ON DUPLICATE KEY UPDATE amount=VALUES(amount)"), {"month": month, "amount": amount})
+        if db.engine.dialect.name == "sqlite":
+            from sqlalchemy.dialects.sqlite import insert
+            statement = insert(MonthlySalesTarget).values(target_month=month, amount=amount)
+            statement = statement.on_conflict_do_update(index_elements=["target_month"], set_={"amount": amount})
+        else:
+            from sqlalchemy.dialects.mysql import insert
+            statement = insert(MonthlySalesTarget).values(target_month=month, amount=amount)
+            statement = statement.on_duplicate_key_update(amount=amount)
+        db.session.execute(statement)
         record_audit("UPDATE", "monthly_sales_targets", detail=f"{month:%Y-%m} sales target RM{amount:.2f}")
         db.session.commit()
-    amount = db.session.execute(text("SELECT amount FROM monthly_sales_targets WHERE target_month=:month"),
-                                {"month": month}).scalar()
+    amount = db.session.query(MonthlySalesTarget.amount).filter_by(target_month=month).scalar()
     return jsonify(month=month.isoformat()[:7], previous_month=previous.strftime("%Y-%m"),
                    through=now.strftime("%d %b, %H:%M"), target=float(amount) if amount else None,
                    current=monthly_activity(start, now), previous=monthly_activity(previous, comparable),

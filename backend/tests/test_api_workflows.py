@@ -72,6 +72,126 @@ class ApiWorkflowTests(unittest.TestCase):
             token = create_access_token(identity=str(user_id), additional_claims={"role": role})
         return {"Authorization": f"Bearer {token}"}
 
+    def online_order(self, paid=True):
+        customer = self.headers(3, "customer")
+        response = self.client.post("/api/orders", headers=customer, json={
+            "order_type": "ONLINE", "items": [{"product_id": 1, "quantity": 1}],
+            "invoice_request": {"name": "Demo", "tin": "TEST"}})
+        self.assertEqual(response.status_code, 201, response.get_json())
+        oid = response.get_json()["id"]
+        if paid:
+            self.assertEqual(self.client.post(f"/api/orders/{oid}/simulate-payment", headers=customer, json={}).status_code, 200)
+        return oid
+
+    def test_timeout_prevents_payment_and_voids_request(self):
+        oid = self.online_order(paid=False)
+        db.session.get(SalesOrder, oid).created_at -= timedelta(seconds=181)
+        db.session.commit()
+        customer = self.headers(3, "customer")
+        response = self.client.post(f"/api/orders/{oid}/simulate-payment", headers=customer, json={})
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(db.session.get(SalesOrder, oid).status, "CANCELLED")
+        self.assertEqual(EInvoice.query.filter_by(order_id=oid).one().status, "VOID (sandbox)")
+        self.assertEqual(db.session.get(Product, 1).stock_qty, 10)
+
+    def test_unavailable_or_repriced_cart_does_not_create_order(self):
+        for qty, expected in [(11, 22000), (1, 1999)]:
+            response = self.client.post("/api/orders", headers=self.headers(3, "customer"), json={
+                "order_type": "ONLINE", "expected_total_sen": expected,
+                "items": [{"product_id": 1, "quantity": qty}]})
+            self.assertEqual(response.status_code, 409)
+        self.assertEqual(SalesOrder.query.count(), 0)
+
+    def test_pickup_returns_start_at_collection(self):
+        oid = self.online_order()
+        db.session.get(SalesOrder, oid).created_at -= timedelta(days=10)
+        db.session.commit()
+        for status in ["READY_FOR_PICKUP", "COMPLETED"]:
+            result = self.client.put(f"/api/orders/{oid}", headers=self.headers(2, "staff"), json={"status": status})
+            self.assertEqual(result.status_code, 200)
+        line = OrderItem.query.filter_by(order_id=oid).one()
+        response = self.client.post(f"/api/orders/{oid}/returns", headers=self.headers(3, "customer"), json={
+            "order_item_id": line.id, "quantity": 1, "reason": "Other", "description": "Wrong fit"})
+        self.assertEqual(response.status_code, 201, response.get_json())
+
+    def test_local_day_filter_and_boss_target(self):
+        oid = self.online_order()
+        boss = self.headers(4, "boss")
+        path = "/api/owner/monthly-target"
+        month = self.client.get(path, headers=boss).get_json()["month"]
+        for amount in [500, 650]:
+            response = self.client.put(path, headers=boss, json={"month": month, "amount": amount})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.get_json()["target"], amount)
+            self.assertEqual(response.get_json()["current"]["sales"], 20)
+        self.assertEqual(self.client.put(path, headers=self.headers(1, "manager"), json={}).status_code, 403)
+        db.session.get(SalesOrder, oid).created_at = datetime(2026, 2, 28, 16, 0)
+        db.session.commit()
+        for day, count in [("2026-02-28", 0), ("2026-03-01", 1)]:
+            report = self.client.get(f"/api/sales-report/data?date_from={day}&date_to={day}", headers=boss)
+            self.assertEqual(len(report.get_json()["orders"]), count)
+        self.assertEqual(self.client.get("/api/analytics/summary", headers=boss).get_json()["revenue_by_month"][0]["month"], "2026-03")
+
+    def test_service_completion_and_refund_permissions(self):
+        from app.models import ServiceBooking
+        manager, staff = self.headers(1, "manager"), self.headers(2, "staff")
+        now = datetime.now(timezone(timedelta(hours=8))).replace(tzinfo=None)
+        b = ServiceBooking(customer_id=3, staff_id=2, customer_name="Test", phone="0123456789",
+            bike_model="RS150R", service_type="Consultation", description="Test", requested_at=now,
+            status="CONFIRMED", scheduled_at=now + timedelta(days=1), deposit_amount=10, deposit_status="PAID")
+        db.session.add(b)
+        db.session.commit()
+        path = f"/api/bookings/{b.id}/complete"
+        self.assertEqual(self.client.post(path, headers=staff, json={}).status_code, 409)
+        b.scheduled_at = now - timedelta(hours=1)
+        db.session.commit()
+        self.assertEqual(self.client.post(path, headers=manager, json={}).status_code, 404)
+        for _ in range(2):
+            self.assertEqual(self.client.post(path, headers=staff, json={}).get_json()["status"], "COMPLETED")
+        self.assertEqual(Notification.query.filter_by(title="Workshop service complete").count(), 1)
+        refund = f"/api/bookings/{b.id}/simulate-refund"
+        self.assertEqual(self.client.post(refund, headers=manager, json={}).status_code, 409)
+        b.status, b.deposit_status = "REJECTED", "REFUND_PENDING"
+        db.session.commit()
+        self.assertEqual(self.client.post(refund, headers=staff, json={}).status_code, 403)
+        for _ in range(2):
+            self.assertEqual(self.client.post(refund, headers=manager, json={}).get_json()["deposit_status"], "REFUNDED")
+        self.assertEqual(Notification.query.filter_by(title="Deposit refunded").count(), 1)
+
+    def test_inspection_to_marketplace_and_points(self):
+        from app.m3_sales import wallet_balance
+        customer, staff = self.headers(3, "customer"), self.headers(2, "staff")
+        when = (datetime.now(timezone(timedelta(hours=8))) + timedelta(weeks=5)).replace(hour=11, minute=0, second=0, microsecond=0)
+        if when.weekday() == 6:
+            when += timedelta(days=1)
+        for cancel in [True, False]:
+            oid = self.online_order()
+            line = OrderItem.query.filter_by(order_id=oid).one()
+            payload = dict(order_id=oid, order_item_id=line.id, customer_name="Test", phone="0123456789",
+                           bike_model="RS150R", service_type="Trade-in inspection", description="Swap",
+                           requested_at=when.isoformat(), part_name="Used lever")
+            booking = self.client.post("/api/bookings", headers=customer, json=payload)
+            self.assertEqual(booking.status_code, 201, booking.get_json())
+            bid = booking.get_json()["id"]
+            self.assertEqual(self.client.post("/api/bookings", headers=customer, json=payload).status_code, 409)
+            self.assertEqual(self.client.put(f"/api/bookings/{bid}/decision", headers=staff,
+                json={"status": "CONFIRMED", "duration_minutes": 60}).status_code, 200)
+            path = f"/api/replacement-inspections/{bid}/decision"
+            inspection = {"outcome": "RESALE", "points": 150, "price": 12, "notes": "Good condition"}
+            if cancel:
+                self.assertEqual(self.client.put(f"/api/orders/{oid}", headers=staff, json={"status":"CANCELLED"}).status_code, 200)
+                self.assertEqual(self.client.post(path, headers=staff, json=inspection).status_code, 409)
+                self.assertEqual(wallet_balance(3), 0)
+                continue
+            self.assertEqual(self.client.post(f"/api/bookings/{bid}/complete", headers=staff, json={}).status_code, 409)
+            accepted = self.client.post(path, headers=staff, json=inspection)
+            self.assertEqual(accepted.status_code, 200, accepted.get_json())
+            self.assertEqual(self.client.post(path, headers=staff, json=inspection).status_code, 409)
+            listing = db.session.get(Product, accepted.get_json()["listing_id"])
+            self.assertEqual((listing.stock_qty, listing.catalog_source), (1, "X-One second-hand"))
+            self.assertEqual(wallet_balance(3), 170)
+            self.assertEqual(self.client.put(f"/api/orders/{oid}", headers=staff, json={"status":"CANCELLED"}).status_code, 409)
+
     def test_customer_registration_and_login_write_audit(self):
         response = self.client.post("/api/users/register", json={
             "full_name": "New Customer",
@@ -304,6 +424,55 @@ class ApiWorkflowTests(unittest.TestCase):
         self.assertEqual(db.session.get(Product, 1).stock_qty, 8)
 
 
+    @patch.dict("os.environ", {"SMTP_HOST": "smtp.gmail.com", "SMTP_PORT": "587",
+        "SMTP_USERNAME": "sender@test.local", "SMTP_FROM": "", "SMTP_PASSWORD": "abcd efgh ijkl mnop",
+        "SMTP_SECURITY": "starttls", "PUBLIC_APP_URL": "http://localhost:5173"})
+    def test_gmail_reset_message(self):
+        from app.m1_users import recovery
+        with patch.object(recovery.smtplib, "SMTP") as smtp:
+            client = smtp.return_value
+            client.__enter__.return_value = client
+            recovery.deliver(*recovery.mail_settings(), "customer@test.local", "example-token")
+            client.starttls.assert_called_once()
+            client.login.assert_called_once_with("sender@test.local", "abcdefghijklmnop")
+            message = client.send_message.call_args.args[0]
+            self.assertEqual(message["From"], "sender@test.local")
+            self.assertEqual(message["To"], "customer@test.local")
+            self.assertIn("http://localhost:5173/#/reset-password?token=example-token", message.get_content())
+
+    def test_google_callback_url_and_checkout_promotion(self):
+        from app.auth_providers import oauth_callback_url
+        self.app.config["AUTH_BACKEND_URL"] = "http://localhost:5000/"
+        self.assertEqual(oauth_callback_url("google"), "http://localhost:5000/api/auth/google/callback")
+        product = db.session.get(Product, 1)
+        product.promo_price = 15
+        db.session.commit()
+        oid = self.online_order()
+        self.assertEqual(db.session.get(SalesOrder, oid).total_amount, 15)
+
+    def test_password_change_replaces_customer_session(self):
+        old = self.headers(3, "customer")
+        response = self.client.post("/api/users/me/password", headers=old, json={
+            "current_password": "CustomerPassword123!", "new_password": "DifferentPassword123!"})
+        self.assertEqual(response.status_code, 200)
+        fresh = {"Authorization": "Bearer " + response.get_json()["access_token"]}
+        self.assertEqual(self.client.get("/api/users/me", headers=old).status_code, 401)
+        self.assertEqual(self.client.get("/api/users/me", headers=fresh).status_code, 200)
+
+    def test_google_callback_requires_verified_customer_identity(self):
+        from app.m1_users import oauth
+        with patch.object(oauth, "create_client") as provider:
+            profile = {"sub": "example", "email": "new@test.local", "email_verified": False}
+            provider.return_value.authorize_access_token.return_value = {"userinfo": profile}
+            path = "/api/auth/google/callback"
+            self.assertIn("provider_failed", self.client.get(path).location)
+            profile.update(email="staff@test.local", email_verified=True)
+            self.assertIn("account_exists", self.client.get(path).location)
+            profile["email"] = "new@test.local"
+            for _ in range(2):
+                self.assertIn("/#/auth/callback?", self.client.get(path).location)
+            self.assertEqual(User.query.filter_by(email="new@test.local").one().role_id, 3)
+
     def test_recovery_link_changes_password_and_revokes_old_session(self):
         from app.m1_users import recovery
         old_headers = self.headers(3, "customer")
@@ -360,6 +529,11 @@ class ApiWorkflowTests(unittest.TestCase):
             refunded = self.client.post(f"/api/returns/{rid}/simulate-refund", headers=staff, json={})
             self.assertEqual(refunded.status_code, 200)
             self.assertEqual(wallet_balance(3), 100)
+        boss = self.headers(4, "boss")
+        self.assertEqual(self.client.get("/api/analytics/summary", headers=boss).get_json()["revenue"], 0)
+        self.assertEqual(self.client.get("/api/owner/monthly-target", headers=boss).get_json()["current"]["sales"], 0)
+        self.assertEqual(self.client.get("/api/sales-report/data", headers=boss).get_json()["orders"][0]["net_sales"], 0)
+        self.assertEqual(self.client.get(f"/api/receipts/{oid}", headers=customer).get_json()["total"], 39)
 
 
     def test_sales_report_staff_scope_and_management_filter(self):

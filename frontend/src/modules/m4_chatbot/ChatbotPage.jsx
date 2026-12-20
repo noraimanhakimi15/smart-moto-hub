@@ -5,6 +5,7 @@ import { api, askChatbot } from '../../api/client.js';
 import { useAuth } from '../../context/auth.js';
 import { rm, when } from '../../hooks/useApi.js';
 
+const price = p => Number(p.promo_price) > 0 ? Math.min(Number(p.promo_price), Number(p.selling_price)) : p.selling_price;
 const SUGGESTIONS = ['Which sprocket set fits a Y15ZR?', 'Do you have brake pads?', 'Recommend engine oil', 'What are your opening hours?'];
 
 export default function ChatbotPage() {
@@ -68,7 +69,7 @@ export default function ChatbotPage() {
       </div> : <>
         <div className="chat-widget-messages">
           {messages.map((message, index) => <div key={index} className={`msg ${message.from}`}>{message.text}
-            {message.products?.length > 0 && <div className="rec">{message.products.map((product) => <div key={product.id} className="rec-item"><div><strong>{product.name}</strong><small className="muted" style={{ display: 'block' }}>{rm(product.selling_price)} · <Badge tone="green">{product.stock_qty} in stock</Badge></small></div><Link className="btn btn-sm" to={`/shop?product=${product.id}`} onClick={() => setOpen(false)}>View part</Link></div>)}</div>}
+            {message.products?.length > 0 && <div className="rec">{message.products.map((product) => <div key={product.id} className="rec-item"><div><strong>{product.name}</strong><small className="muted" style={{ display: 'block' }}>{rm(price(product))} · <Badge tone="green">{product.stock_qty} in stock</Badge></small></div><Link className="btn btn-sm" to={`/shop?${product.catalog_source === 'X-One second-hand' ? 'browse=used&' : ''}product=${product.id}`} onClick={() => setOpen(false)}>View part</Link></div>)}</div>}
             {message.provider && <small className="chat-source">Source: {message.provider}</small>}
           </div>)}
           {busy && <div className="msg bot muted">Checking the shop details and writing a reply…</div>}

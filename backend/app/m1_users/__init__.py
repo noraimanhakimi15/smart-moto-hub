@@ -118,7 +118,7 @@ def update_me():
 @bp.post("/users/me/password")
 @jwt_required()
 def change_my_password():
-    user = db.session.get(User, current_user_id())
+    user = User.query.filter_by(id=current_user_id()).with_for_update().first()
     data = request.get_json(silent=True) or {}
     current = data.get("current_password") or ""
     new = data.get("new_password") or ""
@@ -127,9 +127,14 @@ def change_my_password():
     if not isinstance(new, str) or not 8 <= len(new) <= 128:
         return jsonify(error="New password must be 8-128 characters"), 400
     user.password_hash = generate_password_hash(new)
+    token = None
+    if user.role.name == "customer":
+        version = invalidate_customer_sessions(user.id)
+        token = create_access_token(identity=str(user.id), additional_claims={
+            "role": "customer", "session_version": version})
     record_audit("UPDATE", "users", user.id, "Changed own password")
     db.session.commit()
-    return jsonify(updated=True)
+    return jsonify(updated=True, access_token=token)
 
 
 @bp.get("/users/me/addresses")
@@ -254,6 +259,8 @@ def update_user(user_id):
         if not 8 <= len(data["password"]) <= 128:
             return jsonify(error="Password must be 8-128 characters"), 400
         user.password_hash = generate_password_hash(data["password"])
+        if user.role.name == "customer":
+            invalidate_customer_sessions(user.id)
     record_audit("UPDATE", "users", user.id, "Updated user account")
     try:
         db.session.commit()
@@ -297,8 +304,9 @@ def list_audit_logs():
 @bp.get("/notifications")
 @jwt_required()
 def list_notifications():
-    from ..m3_sales import expire_pending_bookings
+    from ..m3_sales import expire_pending_bookings, expire_unpaid_orders
     expire_pending_bookings()
+    expire_unpaid_orders()
     rows = Notification.query.filter_by(user_id=current_user_id()).order_by(
         Notification.created_at.desc(), Notification.id.desc()
     ).limit(100).all()
@@ -328,7 +336,7 @@ def read_notification(notification_id):
     return jsonify(to_dict(row))
 
 
-from .recovery import session_version  # registers public recovery routes on bp
+from .recovery import invalidate_customer_sessions, session_version  # registers public recovery routes on bp
 
 from ..auth_providers import enabled_oauth_providers, oauth, oauth_callback_url
 from ..models import OAuthIdentity

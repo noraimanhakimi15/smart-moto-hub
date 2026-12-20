@@ -34,6 +34,10 @@ async function request(method, path, body) {
   if (res.status === 204) return null;
   const payload = await res.json().catch(() => ({}));
   if (!res.ok) {
+    if (token && res.status === 401 && token === sessionStorage.getItem('smh_token') && path !== '/users/login') {
+      window.dispatchEvent(new Event('smh-session-ended'));
+      payload.error = 'Your session ended. Please log in again.';
+    }
     const error = new Error(payload.error ?? `${method} ${path} failed: ${res.status}`);
     window.dispatchEvent(new CustomEvent('smh-api-error', { detail: error.message }));
     throw error;

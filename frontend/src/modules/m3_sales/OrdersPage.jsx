@@ -66,7 +66,7 @@ export default function OrdersPage({ posReview = false }) {
           <label>From<input type="date" value={from} max={to} onChange={e => setFrom(e.target.value)} /></label>
           <label>To<input type="date" value={to} min={from} onChange={e => setTo(e.target.value)} /></label>
         </> : <select aria-label="Channel" value={type} onChange={e => setType(e.target.value)}><option value="">All channels</option><option>POS</option><option>ONLINE</option></select>}
-        <select aria-label="Sale status" value={status} onChange={(e) => setStatus(e.target.value)}><option value="">All statuses</option>{(posReview ? ['COMPLETED', 'CANCELLED'] : ['PENDING', 'PROCESSING', 'READY_FOR_PICKUP', 'SHIPPED', 'DELIVERED', 'COMPLETED', 'CANCELLED']).map((s) => <option key={s} value={s}>{s.replaceAll('_', ' ')}</option>)}</select>
+        <select aria-label="Sale status" value={status} onChange={(e) => setStatus(e.target.value)}><option value="">All statuses</option>{(posReview ? ['COMPLETED', 'CANCELLED'] : ['PENDING', 'PAID', 'PROCESSING', 'READY_FOR_PICKUP', 'SHIPPED', 'DELIVERED', 'COMPLETED', 'CANCELLED']).map((s) => <option key={s} value={s}>{s.replaceAll('_', ' ')}</option>)}</select>
       </div>
       {posReview && <>
         <div className="grid grid-3 mb"><StatCard label="Completed sales" value={completed.length} />
@@ -91,7 +91,7 @@ export default function OrdersPage({ posReview = false }) {
 
       <Modal open={!!view} title={view ? `ORD-${view.id}` : ''} onClose={() => setView(null)}
         footer={view && <>
-          {view.order_type === 'ONLINE' && view.delivery_method === 'COURIER' && view.status === 'PROCESSING' && <button className="btn" disabled={!trackingNumber.trim()} onClick={() => setOrderStatus(view, 'SHIPPED', trackingNumber.trim())}>Mark shipped</button>}
+          {view.order_type === 'ONLINE' && view.delivery_method === 'COURIER' && ['PAID', 'PROCESSING'].includes(view.status) && <button className="btn" disabled={!trackingNumber.trim()} onClick={() => setOrderStatus(view, 'SHIPPED', trackingNumber.trim())}>Mark shipped</button>}
           {view.status === 'SHIPPED' && <button className="btn btn-green" onClick={() => setOrderStatus(view, 'DELIVERED')}>Mark delivered</button>}
           {view.order_type === 'ONLINE' && view.delivery_method === 'PICKUP' && ['PAID', 'PROCESSING'].includes(view.status) && <button className="btn btn-green" onClick={() => setOrderStatus(view, 'READY_FOR_PICKUP')}>Mark ready for pickup</button>}
           {view.order_type === 'ONLINE' && view.delivery_method === 'PICKUP' && view.status === 'READY_FOR_PICKUP' && <button className="btn btn-ghost" onClick={() => setOrderStatus(view, 'COMPLETED')}>Confirm customer pickup</button>}
@@ -104,7 +104,7 @@ export default function OrdersPage({ posReview = false }) {
         {view && (
           <>
             <p className="muted" style={{ marginTop: 0 }}>{when(view.created_at)} · {view.order_type} · {view.payment_method} · <StatusBadge s={view.status} /></p>
-            {view.order_type === 'ONLINE' && <section className="order-shipping-details"><h3>{view.delivery_method === 'COURIER' ? 'Delivery details' : 'Shop pick-up'}</h3>{view.delivery_method === 'COURIER' ? <><p><strong>Ship to:</strong> {view.shipping_address || 'Address not recorded'}</p><p><strong>Contact:</strong> {view.shipping_phone || '—'}</p>{view.status === 'PROCESSING' && <Field label="Courier tracking number"><input value={trackingNumber} onChange={(event) => setTrackingNumber(event.target.value)} placeholder="Enter the tracking number before marking shipped" /></Field>}{view.tracking_number && <p><strong>Tracking:</strong> {view.tracking_number}</p>}{view.shipped_at && <p><strong>Shipped:</strong> {view.shipped_at}</p>}</> : <p>{view.status === 'READY_FOR_PICKUP' ? 'Packed and waiting for the customer to collect it.' : view.status === 'COMPLETED' ? 'Customer pickup confirmed.' : 'Customer will collect the order from the shop.'}</p>}</section>}
+            {view.order_type === 'ONLINE' && <section className="order-shipping-details"><h3>{view.delivery_method === 'COURIER' ? 'Delivery details' : 'Shop pick-up'}</h3>{view.delivery_method === 'COURIER' ? <><p><strong>Ship to:</strong> {view.shipping_address || 'Address not recorded'}</p><p><strong>Contact:</strong> {view.shipping_phone || '—'}</p>{['PAID', 'PROCESSING'].includes(view.status) && <Field label="Courier tracking number"><input value={trackingNumber} onChange={(event) => setTrackingNumber(event.target.value)} placeholder="Enter the tracking number before marking shipped" /></Field>}{view.tracking_number && <p><strong>Tracking:</strong> {view.tracking_number}</p>}{view.shipped_at && <p><strong>Shipped:</strong> {view.shipped_at}</p>}</> : <p>{view.status === 'READY_FOR_PICKUP' ? 'Packed and waiting for the customer to collect it.' : view.status === 'COMPLETED' ? 'Customer pickup confirmed.' : 'Customer will collect the order from the shop.'}</p>}</section>}
             <Table
               columns={[
                 { key: 'p', label: 'Part', render: (r) => products.find((p) => p.id === r.product_id)?.name },

@@ -46,7 +46,7 @@ def _gemini_answer(question, history, faq, products, model):
         for product in products:
             facts.append(
                 f"- ID {product.id}; SKU {product.sku}; {product.name}; "
-                f"price RM {product.selling_price}; stock {product.stock_qty}; "
+                f"price RM {product.current_price}; stock {product.stock_qty}; "
                 f"options {json.dumps(product.variant_options or {}, ensure_ascii=False)}; "
                 f"description {product.description or 'not supplied'}"
             )

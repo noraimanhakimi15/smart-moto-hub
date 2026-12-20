@@ -28,7 +28,7 @@ export default function BookingPage() {
   const [saving, setSaving] = useState(false);
   const [paying, setPaying] = useState(false);
   const [saved, setSaved] = useState(null);
-  const [form, setForm] = useState({ customer_name: user?.full_name ?? '', phone: user?.phone ?? '', bike_model: '', bike_year: '', registration_no: '', service_type: params.has('trade') ? 'Trade-in inspection' : 'Installation consultation', description: '', order_id: params.get('order') || '', order_item_id: '', part_name: '' });
+  const [form, setForm] = useState({ customer_name: user?.full_name ?? '', phone: user?.phone ?? '', bike_model: '', bike_year: '', registration_no: '', service_type: params.has('trade') ? 'Trade-in inspection' : params.has('order') ? 'Install purchased part' : 'Installation consultation', description: '', order_id: params.get('order') || '', order_item_id: '', part_name: '' });
 
   const today = useMemo(() => {
     const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kuala_Lumpur', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());

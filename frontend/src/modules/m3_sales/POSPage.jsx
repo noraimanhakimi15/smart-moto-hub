@@ -45,7 +45,7 @@ export default function POSPage() {
     setBusy(true);
     try {
       const order = await api.post('/orders', {
-        order_type: 'POS', invoice_request: buyer, payment_method: pay,
+        order_type: 'POS', expected_total_sen: due, invoice_request: buyer, payment_method: pay,
         items: items.map((i) => ({ product_id: i.product.id, quantity: i.quantity, selected_options: i.selected_options })),
       });
       clear();

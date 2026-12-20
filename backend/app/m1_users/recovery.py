@@ -27,6 +27,17 @@ def digest(value):
     return sha256(value.encode("utf-8")).hexdigest()
 
 
+def invalidate_customer_sessions(user_id):
+    state = CustomerPasswordReset.query.filter_by(user_id=user_id).with_for_update().first()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    if state is None:
+        state = CustomerPasswordReset(user_id=user_id, requested_at=now, expires_at=now, session_version=0)
+        db.session.add(state)
+    state.token_digest = state.credential_digest = None
+    state.session_version += 1
+    return state.session_version
+
+
 def session_version(user_id):
     state = db.session.get(CustomerPasswordReset, user_id)
     return state.session_version if state else 0
@@ -50,9 +61,27 @@ def mail_settings():
     if mode not in {"starttls", "ssl"}:
         raise ValueError("Invalid SMTP security mode")
     settings = {key: os.getenv(key, "") for key in ("SMTP_HOST", "SMTP_USERNAME", "SMTP_PASSWORD", "SMTP_FROM")}
+    if settings["SMTP_HOST"].strip().lower() == "smtp.gmail.com":
+        settings["SMTP_PASSWORD"] = settings["SMTP_PASSWORD"].replace(" ", "")
+        settings["SMTP_FROM"] = settings["SMTP_FROM"] or settings["SMTP_USERNAME"]
+    else:
+        settings["SMTP_FROM"] = settings["SMTP_FROM"] or os.getenv("EMAIL_FROM") or settings["SMTP_USERNAME"]
     if not all(settings.values()):
         raise ValueError("Email sender is unavailable")
     return settings, int(os.getenv("SMTP_PORT", "465" if mode == "ssl" else "587")), mode, origin
+
+
+def mail_client(settings, port, mode):
+    context = ssl.create_default_context()
+    if mode == "ssl":
+        return smtplib.SMTP_SSL(settings["SMTP_HOST"], port, timeout=12, context=context)
+    client = smtplib.SMTP(settings["SMTP_HOST"], port, timeout=12)
+    try:
+        client.starttls(context=context)
+    except Exception:
+        client.close()
+        raise
+    return client
 
 
 def deliver(settings, port, mode, origin, recipient, token):
@@ -61,11 +90,7 @@ def deliver(settings, port, mode, origin, recipient, token):
     message["To"] = recipient
     message["Subject"] = "Reset your X-One Motorsport password"
     message.set_content(f"Use this link within 20 minutes to choose a new password:\n\n{origin}/#/reset-password?token={token}\n\nIf you did not request this change, you can ignore this email.")
-    context = ssl.create_default_context()
-    client = smtplib.SMTP_SSL(settings["SMTP_HOST"], port, timeout=12, context=context) if mode == "ssl" else smtplib.SMTP(settings["SMTP_HOST"], port, timeout=12)
-    with client:
-        if mode == "starttls":
-            client.starttls(context=context)
+    with mail_client(settings, port, mode) as client:
         client.login(settings["SMTP_USERNAME"], settings["SMTP_PASSWORD"])
         client.send_message(message)
 
@@ -96,7 +121,7 @@ def forgot_password():
         if user:
             state = CustomerPasswordReset.query.filter_by(user_id=user.id).with_for_update().first()
             now = datetime.now(timezone.utc).replace(tzinfo=None)
-            if not state or now - state.requested_at >= timedelta(minutes=2):
+            if not state or not state.token_digest or now - state.requested_at >= timedelta(minutes=2):
                 if not state:
                     state = CustomerPasswordReset(user_id=user.id)
                     db.session.add(state)

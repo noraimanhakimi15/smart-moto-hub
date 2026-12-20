@@ -36,5 +36,5 @@ def enabled_oauth_providers():
 
 
 def oauth_callback_url(provider):
-    base_url = current_app.config["AUTH_BACKEND_URL"]
+    base_url = current_app.config["AUTH_BACKEND_URL"].rstrip("/")
     return f"{base_url}/api/auth/{provider}/callback"
