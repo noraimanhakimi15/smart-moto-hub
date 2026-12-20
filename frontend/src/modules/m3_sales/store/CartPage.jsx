@@ -1,3 +1,4 @@
+import { productImage } from '../../../components/productImage.js';
 import InvoiceRequest from '../InvoiceRequest.jsx';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -136,7 +137,9 @@ export default function CartPage() {
         {checkoutError && <p className="booking-error" role="alert">{checkoutError}</p>}
         {step === 'cart' && items.map((i) => (
           <div key={i.key} className="cart-line">
-            <div><strong>{i.product.name}</strong><div className="muted">{Object.entries(i.selected_options ?? {}).map(([key, value]) => `${key}: ${value}`).join(' · ') || 'Standard option'}</div><div className="muted">{rm(unitPrice(i.product))} each{unitPrice(i.product) < Number(i.product.selling_price) && <s className="product-old-price">{rm(i.product.selling_price)}</s>}</div></div>
+            <div className="cart-item-info">
+              {productImage(i.product) && <img src={productImage(i.product)} alt="" width="56" height="56" />}
+              <strong>{i.product.name}</strong><div className="muted">{Object.entries(i.selected_options ?? {}).map(([key, value]) => `${key}: ${value}`).join(' · ') || 'Standard option'}</div><div className="muted">{rm(unitPrice(i.product))} each{unitPrice(i.product) < Number(i.product.selling_price) && <s className="product-old-price">{rm(i.product.selling_price)}</s>}</div></div>
             <div className="qty">
               <button onClick={() => (i.quantity === 1 ? remove(i.key) : setQty(i.key, i.quantity - 1))}>−</button>
               <span>{i.quantity}</span>

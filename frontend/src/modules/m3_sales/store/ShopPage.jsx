@@ -1,3 +1,4 @@
+import { productImage } from '../../../components/productImage.js';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Badge, Field, Modal } from '../../../components/ui.jsx';
@@ -15,21 +16,22 @@ const GROUP_LABELS = {
   'nlk-adjustable-monoshock-lc135': 'NLK Adjustable Monoshock LC135',
 };
 const PROMO_SLIDES = [
-  { eyebrow: 'WORKSHOP PICKS', title: 'Parts for your next service', action: 'Explore top products', target: 'featured', image: '/product-images/chain-sprocket.png' },
-  { eyebrow: 'NEW ARRIVALS', title: 'Fresh in the shop', action: 'Browse new arrivals', target: 'new', image: '/product-images/suspension.png' },
-  { eyebrow: 'PROMOTIONS', title: 'Workshop offers', action: 'View promotions', target: 'promo', image: '/product-images/wheel.png' },
+  { eyebrow: 'WORKSHOP PICKS', title: 'Parts for your next service', action: 'Explore top products', target: 'featured' },
+  { eyebrow: 'NEW ARRIVALS', title: 'Fresh in the shop', action: 'Browse new arrivals', target: 'new' },
+  { eyebrow: 'PROMOTIONS', title: 'Workshop offers', action: 'View promotions', target: 'promo' },
 ];
 const COLLECTIONS = { featured: 'Top products', new: 'New arrivals', promo: 'Promotions', used: 'Second-hand marketplace', all: 'All products' };
 
 function ProductTile({ group, open }) {
   const { product } = group;
+  const photo = productImage(product);
   return <button type="button" className="product-tile shop-product-card" onClick={() => open(group)}>
-    {product.image_url
-      ? <img loading="lazy" className="product-thumb" src={product.image_url} alt="" />
+    {photo
+      ? <img loading="lazy" className="product-thumb" src={photo} alt="" />
       : <span className="product-thumb shop-product-placeholder" aria-hidden="true">{ICON[product.category_id] ?? '🏍️'}</span>}
     <strong className="shop-product-name">{product.catalog_source === 'X-One second-hand' && 'Used · '}{group.name}</strong>
     <span className="shop-product-summary"><span className="price">{group.variants.length > 1 && 'From '}{rm(group.price)}</span>
-      {group.stock === 0 && <small>Sold out</small>}
+      {group.stock === 0 ? <small>Sold out</small> : group.variants.length > 1 && <small>{group.variants.length} options</small>}
     </span>
   </button>;
 }
@@ -188,7 +190,7 @@ export default function ShopPage() {
     closeDetails();
   };
 
-  const promo = PROMO_SLIDES[activePromo];
+
   const browse = (key = 'all', bike = '', category = '') => {
     setQ(''); setModel(bike); setCat(category); setMinPrice(''); setMaxPrice('');
     setSort('recommended'); setInStockOnly(false); setPage(1);
@@ -200,13 +202,17 @@ export default function ShopPage() {
     new: allGroups.filter(group => group.variants.some(({ product }) => product.is_new_arrival)),
     promo: catalogGroups(products.filter(p => p.is_active && currentPrice(p) < Number(p.selling_price)), models),
   };
+  const slide = PROMO_SLIDES[activePromo];
+  const promo = shelves[slide.target].length ? slide : {
+    eyebrow: 'X-ONE MOTORSPORTS', title: 'Find your next upgrade', action: 'Shop all parts', target: 'all',
+  };
   const shelf = (key, empty) => <ProductShelf title={COLLECTIONS[key]} groups={shelves[key]}
     open={openDetails} seeAll={() => browse(key)} empty={empty} />;
 
   return <>
-    <div className="shop-search-bar"><input type="search" aria-label="Search products" placeholder="Search motorcycle parts, brands, models…" value={q} onChange={(event) => { setQ(event.target.value); setPage(1); }} /></div>
+    <div className="shop-search-bar"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="10" cy="10" r="7" /><path d="m15 15 6 6" /></svg><input type="search" aria-label="Search products" placeholder="Search parts, brands or bikes…" value={q} onChange={(event) => { setQ(event.target.value); setPage(1); }} /></div>
     <div className="toolbar shop-filters" onChange={() => setPage(1)}>
-      <select aria-label="Motorcycle model that fits your bike" value={model} onChange={(event) => setModel(event.target.value)}><option value="">Parts that fit your bike · all models</option>{models.map((entry) => <option key={entry.id} value={entry.id}>{entry.brand} {entry.model} ({entry.year_from}–{entry.year_to ?? 'present'})</option>)}</select>
+      <select aria-label="Motorcycle model that fits your bike" value={model} onChange={(event) => setModel(event.target.value)}><option value="">All bike models</option>{models.map((entry) => <option key={entry.id} value={entry.id}>{entry.brand} {entry.model} ({entry.year_from}–{entry.year_to ?? 'present'})</option>)}</select>
       <select aria-label="Category" value={cat} onChange={(event) => setCat(event.target.value)}><option value="">All categories</option>{categories.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select>
       <input aria-label="Minimum price" type="number" min="0" placeholder="Min RM" value={minPrice} onChange={(event) => setMinPrice(event.target.value)} />
       <input aria-label="Maximum price" type="number" min="0" placeholder="Max RM" value={maxPrice} onChange={(event) => setMaxPrice(event.target.value)} />
@@ -222,10 +228,10 @@ export default function ShopPage() {
         <h1>{promo.title}</h1>
         <button type="button" className="btn shop-promo-cta" onClick={() => browse(promo.target)}>{promo.action} →</button>
       </div>
-      <div className="shop-promo-art"><img src={promo.image} alt="" /></div>
+      <img className="storefront-art" src="/product-images/x-one-storefront.webp" alt="Illustration of the X-One Motorsports workshop in Melaka" fetchPriority="high" />
       <div className="shop-promo-controls">
         <button type="button" aria-label="Previous promotion" onClick={() => setActivePromo((activePromo + PROMO_SLIDES.length - 1) % PROMO_SLIDES.length)}>‹</button>
-        <div className="shop-promo-dots">{PROMO_SLIDES.map((slide, index) => <button type="button" key={slide.eyebrow} className={index === activePromo ? 'active' : ''} aria-label={`Show promotion ${index + 1}: ${slide.eyebrow}`} aria-current={index === activePromo ? 'true' : undefined} onClick={() => setActivePromo(index)} />)}</div>
+        <div className="shop-promo-dots">{PROMO_SLIDES.map((slide, index) => <button type="button" key={slide.eyebrow} className={index === activePromo ? 'active' : ''} aria-label={`Show slide ${index + 1}: ${shelves[slide.target].length ? slide.eyebrow : "All parts"}`} aria-current={index === activePromo ? 'true' : undefined} onClick={() => setActivePromo(index)} />)}</div>
         <button type="button" aria-label="Next promotion" onClick={() => setActivePromo((activePromo + 1) % PROMO_SLIDES.length)}>›</button>
       </div>
     </section>
@@ -241,7 +247,7 @@ export default function ShopPage() {
           onClick={() => browse('all', '', String(category.id))}>{category.name} <span aria-hidden="true">↗</span></button>)}</div>
       </section>
       {shelf('new', 'New arrivals will appear here.')}
-      {shelf('promo', 'There are no active promotions today.')}
+      {shelves.promo.length > 0 && shelf('promo', 'There are no active promotions today.')}
     </>}
     <section className="market-section">
     <div className="market-heading"><h2>{COLLECTIONS[collection]}</h2>
@@ -258,14 +264,14 @@ export default function ShopPage() {
 
     <Modal open={!!activeDetailsGroup} title={activeDetailsGroup?.name} onClose={closeDetails} footer={<><button className="btn btn-ghost" onClick={closeDetails}>Close</button><button className="btn" disabled={!selectedProduct || remainingStock(selectedProduct) === 0 || quantity < 1 || quantity > remainingStock(selectedProduct)} onClick={addSelected}>Add to cart · {selectedProduct && rm(currentPrice(selectedProduct) * quantity)}</button></>}>
       {activeDetailsGroup && selectedProduct && <div className="product-detail">
-        {selectedProduct.image_url ? <img src={selectedProduct.image_url} alt={selectedProduct.name} className="product-detail-image" /> : <div className="product-detail-placeholder">{ICON[selectedProduct.category_id] ?? '🏍️'}</div>}
+        {productImage(selectedProduct) ? <img src={productImage(selectedProduct)} alt={selectedProduct.name} className="product-detail-image" /> : <div className="product-detail-placeholder">{ICON[selectedProduct.category_id] ?? '🏍️'}</div>}
         <div className="product-detail-price">{rm(currentPrice(selectedProduct))}{currentPrice(selectedProduct) < Number(selectedProduct.selling_price) && <small className="product-old-price">{rm(selectedProduct.selling_price)}</small>}</div>
         <div className="product-detail-meta"><span>SKU: {selectedProduct.sku}</span><span>{categories.find((entry) => entry.id === selectedProduct.category_id)?.name ?? 'Motorcycle parts'}</span><span>{selectedProduct.stock_qty > 0 ? `${remainingStock(selectedProduct)} available` : 'Out of stock'}</span></div>
         {activeDetailsGroup.variants.some((variant) => variant.label) && <Field label="Model / variation"><div className="product-variation-list">{activeDetailsGroup.variants.filter((variant) => variant.label).map((variant) => <button type="button" key={variant.key} className={`product-variation ${variant.key === selectedVariantKey ? 'active' : ''}`} onClick={() => chooseVariant(variant)}><span>{variant.label}</span><small className="variation-meta">{rm(currentPrice(variant.product))} · {variant.product.stock_qty} in stock</small></button>)}</div></Field>}
         {displayOptions.map(([name, values]) => <Field key={`${selectedProduct.id}-${name}`} label={name}><div className="product-variation-list">{values.map((value) => <button type="button" className={`product-variation ${optionsForSelection[name] === value ? 'active' : ''}`} key={value} onClick={() => setSelectedOptions((current) => ({ ...(current ?? selectedVariant?.options ?? {}), [name]: value }))}>{value}</button>)}</div></Field>)}
         <Field label={`Quantity${selectedProduct.stock_qty ? ` (up to ${remainingStock(selectedProduct)})` : ''}`}><input aria-label="Product quantity" type="number" min="1" max={remainingStock(selectedProduct)} value={quantity} disabled={remainingStock(selectedProduct) === 0} onChange={(event) => setQuantity(Math.max(1, Math.min(remainingStock(selectedProduct), Number(event.target.value) || 1)))} /></Field>
         <section><h3>Product description</h3><p className="product-detail-description">{selectedProduct.description || 'Product information will be added soon.'}</p></section>
-        <section><h3>Fitment and details</h3><p className="product-detail-description">Fits: {compatibleModels(selectedProduct.id).map((bike) => `${bike.brand} ${bike.model}${bike.year_from ? ` (${bike.year_from}–${bike.year_to ?? 'present'})` : ''}`).join(', ') || selectedVariant?.label || 'Ask staff to confirm compatibility.'}</p><p className="product-detail-description">Stock and fitment shown are demo records. Confirm model year and fitment with shop staff before purchase.</p></section>
+        <section><h3>Fitment and details</h3><p className="product-detail-description">Fits: {compatibleModels(selectedProduct.id).map((bike) => `${bike.brand} ${bike.model}${bike.year_from ? ` (${bike.year_from}–${bike.year_to ?? 'present'})` : ''}`).join(', ') || selectedVariant?.label || 'Ask staff to confirm compatibility.'}</p><p className="product-detail-description">Product images are illustrative. Stock and fitment shown are demo records. Confirm model year and fitment with shop staff before purchase.</p></section>
         <section><h3>Delivery and returns</h3><p className="product-detail-description">Courier delivery is RM 10 in this demo. After delivery, eligible online orders can request a return within 7 days. Refunds are simulated and are not sent to a bank.</p></section>
         <small className="muted">Product code: {selectedProduct.sku}{selectedProduct.catalog_source ? ` · Demo source: ${selectedProduct.catalog_source}` : ''}</small>
       </div>}
