@@ -450,6 +450,14 @@ class ApiWorkflowTests(unittest.TestCase):
         oid = self.online_order()
         self.assertEqual(db.session.get(SalesOrder, oid).total_amount, 15)
 
+    def test_contact_details_are_for_managers_only(self):
+        for uid, role in [(2, "staff"), (4, "boss"), (1, "manager")]:
+            rows = self.client.get("/api/users", headers=self.headers(uid, role)).get_json()
+            self.assertTrue(rows)
+            for row in rows:
+                self.assertEqual("email" in row, role == "manager")
+                self.assertEqual("phone" in row, role == "manager")
+
     def test_password_change_replaces_customer_session(self):
         old = self.headers(3, "customer")
         response = self.client.post("/api/users/me/password", headers=old, json={

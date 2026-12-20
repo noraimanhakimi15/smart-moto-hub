@@ -202,7 +202,11 @@ def my_points():
 @bp.get("/users")
 @role_required("manager", "staff", "boss")
 def list_users():
-    return jsonify([user.to_dict() for user in User.query.order_by(User.id).limit(1000)])
+    from flask_jwt_extended import get_jwt
+    users = User.query.order_by(User.id).limit(1000)
+    if get_jwt()["role"] in ("staff", "boss"):
+        return jsonify([{"id": u.id, "full_name": u.full_name, "role_id": u.role_id} for u in users])
+    return jsonify([user.to_dict() for user in users])
 
 
 @bp.post("/users")
