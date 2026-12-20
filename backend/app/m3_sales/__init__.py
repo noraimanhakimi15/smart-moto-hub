@@ -142,8 +142,12 @@ def create_booking():
             ReplacementInspection.order_item_id == line.id,
             ServiceBooking.status.notin_(["CANCELLED", "REJECTED"]),
         ).count()
-        if reserved >= line.quantity:
-            return jsonify(error="All units on this order line already have inspection bookings"), 409
+        returns = ReturnRequest.query.filter(
+            ReturnRequest.order_item_id == line.id,
+            ReturnRequest.status.in_(["REQUESTED", "APPROVED", "REFUNDED"]),
+        ).with_for_update().all()
+        if reserved + sum(r.quantity for r in returns) >= line.quantity:
+            return jsonify(error="All units on this line have an inspection or return already"), 409
         inspection = ReplacementInspection(order_item_id=line.id, part_name=part)
     booking = ServiceBooking(
         customer_id=current_user_id(), order_id=order_id,
@@ -370,7 +374,9 @@ def create_order():
     for item in items:
         try:
             product_id = int(item.get("product_id"))
-            quantity = int(item.get("quantity"))
+            quantity = item.get("quantity")
+            if type(quantity) is not int:
+                raise ValueError
         except (AttributeError, TypeError, ValueError):
             return jsonify(error="Each order item needs a product and quantity"), 400
         if quantity < 1 or quantity > 100:
@@ -401,6 +407,8 @@ def create_order():
         product_quantities = {}
         for (product_id, _), (quantity, _) in normalized.items():
             product_quantities[product_id] = product_quantities.get(product_id, 0) + quantity
+        if any(amount > 100 for amount in product_quantities.values()):
+            return jsonify(error="Limit each product to 100 units per order"), 400
         checked_products = {}
         for product_id in sorted(product_quantities):
             product = Product.query.filter_by(id=product_id, is_active=True).with_for_update().first()
@@ -579,7 +587,9 @@ def create_return_request(order_id):
     data = request.get_json(silent=True) or {}
     try:
         order_item_id = int(data.get("order_item_id"))
-        quantity = int(data.get("quantity"))
+        quantity = data.get("quantity")
+        if type(quantity) is not int:
+            raise ValueError
     except (TypeError, ValueError):
         return jsonify(error="Choose an order item and a valid quantity"), 400
     reason = str(data.get("reason") or "").strip()
@@ -589,8 +599,11 @@ def create_return_request(order_id):
     if reason not in allowed_reasons or not description or len(description) > 1000 or len(evidence_url) > 500:
         return jsonify(error="Choose a reason and describe the issue (up to 1,000 characters)"), 400
     if evidence_url:
-        parsed_url = urlparse(evidence_url)
-        if parsed_url.scheme not in {"http", "https"} or not parsed_url.netloc or parsed_url.username or parsed_url.password:
+        try:
+            parsed_url = urlparse(evidence_url)
+            if parsed_url.scheme not in {"http", "https"} or not parsed_url.hostname or parsed_url.username is not None:
+                raise ValueError
+        except ValueError:
             return jsonify(error="Evidence must be a public HTTP or HTTPS link"), 400
     item = OrderItem.query.filter_by(id=order_item_id, order_id=order.id).with_for_update().first()
     if not item or quantity < 1:
@@ -895,6 +908,16 @@ def inspect_replacement(booking_id):
         return jsonify(error="Choose an outcome and describe the inspected condition"), 400
     points = 0
     if outcome != "REJECTED":
+        line = OrderItem.query.filter_by(id=row.order_item_id).with_for_update().one()
+        returned = ReturnRequest.query.filter(
+            ReturnRequest.order_item_id == line.id,
+            ReturnRequest.status.in_(["REQUESTED", "APPROVED", "REFUNDED"]),
+        ).with_for_update().all()
+        accepted = ReplacementInspection.query.filter_by(order_item_id=line.id).filter(
+            ReplacementInspection.outcome.in_(["RESALE", "UNUSABLE"])
+        ).count()
+        if accepted + sum(request.quantity for request in returned) >= line.quantity:
+            return jsonify(error="Resolve the replacement return before awarding trade-in points"), 409
         points = data.get("points")
         if type(points) is not int or not 1 <= points <= 100000:
             return jsonify(error="Enter 1 to 100000 whole points for an accepted part"), 400
@@ -905,8 +928,22 @@ def inspect_replacement(booking_id):
                 raise ValueError
         except (InvalidOperation, ValueError):
             return jsonify(error="Enter a positive resale price in RM, to two decimal places"), 400
-        line = db.session.get(OrderItem, row.order_item_id)
-        product = Product(sku=f"USED-BK-{b.id}", name=row.part_name, description=f"Second-hand motorcycle part. Workshop inspection: {notes}",
+        title = data.get("listing_name", row.part_name)
+        photo = data.get("image_url", "")
+        if not isinstance(title, str) or not 1 <= len(title.strip()) <= 150:
+            return jsonify(error="Enter a listing title up to 150 characters"), 400
+        if not isinstance(photo, str) or len(photo) > 255:
+            return jsonify(error="Enter a photo URL up to 255 characters"), 400
+        photo = photo.strip()
+        if photo:
+            try:
+                url = urlparse(photo)
+                if url.scheme != "https" or not url.hostname or url.username is not None or any(ch.isspace() for ch in photo):
+                    raise ValueError
+            except ValueError:
+                return jsonify(error="Use an HTTPS photo link without login details"), 400
+        product = Product(sku=f"USED-BK-{b.id}", name=title.strip(), image_url=photo or None,
+                          description=f"Workshop inspection: {notes}",
                           category_id=db.session.get(Product, line.product_id).category_id, selling_price=price,
                           stock_qty=1, reorder_level=0, catalog_source="X-One second-hand")
         db.session.add(product)

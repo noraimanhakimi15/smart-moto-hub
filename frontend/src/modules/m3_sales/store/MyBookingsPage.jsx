@@ -29,7 +29,7 @@ export default function MyBookingsPage() {
         { key: 'deposit_status', label: 'Deposit', render: (row) => row.status === 'PENDING' && row.deposit_status === 'DUE'
           ? <button className="btn btn-sm" onClick={() => payDeposit(row.id)}>Pay RM10 deposit (demo)</button>
           : row.deposit_status === 'NOT_REQUIRED' && Number(row.deposit_amount) > 0 ? 'No payment due'
-          : Number(row.deposit_amount) > 0 ? `RM ${Number(row.deposit_amount).toFixed(2)} · ${row.deposit_status}` : 'Free installation' },
+          : Number(row.deposit_amount) > 0 ? `RM ${Number(row.deposit_amount).toFixed(2)} · ${row.deposit_status.replaceAll('_', ' ')}` : 'Free installation' },
         { key: 'status', label: 'Status', render: (row) => <Badge tone={tone(row.status)}>{row.status}</Badge> },
       ]} rows={[...bookings].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))} />}
     </Card>

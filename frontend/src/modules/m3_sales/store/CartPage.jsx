@@ -10,7 +10,12 @@ import { ROLE } from '../../../context/auth.js';
 import { api } from '../../../api/client.js';
 
 // MODULE 3 — Cart + checkout. Flask creates a pending order and simulates payment.
-const BANKS = ['Maybank2u', 'CIMB Clicks', 'Bank Islam', 'RHB Now', 'Public Bank', 'BSN'];
+import { BANKS, cartSignature, paymentDeadline } from './payment.js';
+
+function savedAddress(row) {
+  return { id: row.id, recipient_name: row.recipient_name, line1: row.address_line,
+    line2: '', city: row.city, state: row.state, postcode: row.postcode, phone: row.phone };
+}
 
 export default function CartPage() {
   const { items, setQty, remove, clear, total, unitPrice } = useCart();
@@ -20,8 +25,8 @@ export default function CartPage() {
   const [deadline, setDeadline] = useState(0);
   const [bank, setBank] = useState('');
   const [delivery, setDelivery] = useState('PICKUP');
-  const [address, setAddress] = useState({ line1: '', line2: '', city: '', state: '', postcode: '', phone: user?.phone ?? '' });
-  const [wallet, setWallet] = useState(null);
+  const [address, setAddress] = useState({ recipient_name: user?.full_name ?? '', line1: '', line2: '', city: '', state: '', postcode: '', phone: user?.phone ?? '' });
+  const [wallet, setWallet] = useState(undefined);
   const [pointsInput, setPointsInput] = useState('');
   const maxPoints = Math.max(0, Math.min(wallet ?? 0, Math.round(total * 100)));
   const redeem = Number(pointsInput);
@@ -52,8 +57,8 @@ export default function CartPage() {
       .catch(() => { if (active) setWallet(null); });
     return () => { active = false; };
   }, [user?.id, user?.role_id, step]);
-  const addressComplete = address.line1.trim().length >= 5 && address.city.trim() && address.state && /^\d{5}$/.test(address.postcode.trim()) && address.phone.trim();
-  const shippingAddress = [address.line1, address.line2, `${address.postcode} ${address.city}`, address.state].map((part) => part.trim()).filter(Boolean).join(', ');
+  const addressComplete = address.recipient_name.trim() && address.line1.trim().length >= 5 && address.city.trim() && address.state && /^\d{5}$/.test(address.postcode.trim()) && /^[0-9]{8,15}$/.test(address.phone.replace(/\D/g, ''));
+  const shippingAddress = [address.recipient_name, address.line1, address.line2, `${address.postcode} ${address.city}`, address.state].map((part) => part.trim()).filter(Boolean).join(', ');
 
   useEffect(() => {
     if (user?.role_id !== ROLE.CUSTOMER) return undefined;
@@ -62,7 +67,7 @@ export default function CartPage() {
       if (!active || !Array.isArray(rows)) return;
       setSavedAddresses(rows);
       const preferred = rows.find((row) => row.is_default) ?? rows[0];
-      if (preferred) setAddress({ line1: preferred.address_line, line2: '', city: preferred.city, state: preferred.state, postcode: preferred.postcode, phone: preferred.phone, recipient_name: preferred.recipient_name });
+      if (preferred) setAddress(current => current.edited ? current : savedAddress(preferred));
     }).catch(() => {});
     return () => { active = false; };
   }, [user?.id, user?.role_id]);
@@ -81,7 +86,10 @@ export default function CartPage() {
         });
         checkoutOrderId = order.id;
         setPendingOrderId(checkoutOrderId);
-        setDeadline(Date.now() + 180000);
+        setDeadline(paymentDeadline(order) || Date.now() + 180000);
+        try {
+          sessionStorage.setItem('checkout-' + user.id, JSON.stringify({ id: order.id, cart: cartSignature(items) }));
+        } catch { /* Payment can continue without browser storage. */ }
         setStep('pay');
         return;
       }
@@ -89,6 +97,7 @@ export default function CartPage() {
       setOrderId(checkoutOrderId);
       setPendingOrderId(null);
       clear();
+      try { sessionStorage.removeItem('checkout-' + user.id); } catch { /* Storage unavailable. */ }
       setStep('done');
     } catch (error) {
       setCheckoutError(error.message || 'Checkout could not be completed. Please try again.');
@@ -167,18 +176,27 @@ export default function CartPage() {
         </Field>
         {delivery === 'COURIER' && <div className="checkout-address">
           <h3>Delivery address</h3>
-          {savedAddresses.length > 0 && <Field label="Use a saved address"><select disabled={step !== 'cart'} value="" onChange={(e) => { const selected = savedAddresses.find((row) => row.id === Number(e.target.value)); if (selected) setAddress({ line1: selected.address_line, line2: '', city: selected.city, state: selected.state, postcode: selected.postcode, phone: selected.phone, recipient_name: selected.recipient_name }); }}><option value="">Choose an address…</option>{savedAddresses.map((row) => <option key={row.id} value={row.id}>{row.label}{row.is_default ? ' · Default' : ''} — {row.postcode} {row.city}</option>)}</select></Field>}
-          <Field label="Address line 1 *"><input required disabled={step !== 'cart'} autoComplete="address-line1" value={address.line1} onChange={(e) => setAddress({ ...address, line1: e.target.value })} placeholder="House or unit number, street" /></Field>
-          <Field label="Address line 2"><input disabled={step !== 'cart'} autoComplete="address-line2" value={address.line2} onChange={(e) => setAddress({ ...address, line2: e.target.value })} placeholder="Apartment, building, area (optional)" /></Field>
-          <div className="form-grid"><Field label="Postcode *"><input required disabled={step !== 'cart'} inputMode="numeric" autoComplete="postal-code" maxLength={5} pattern="\d{5}" value={address.postcode} onChange={(e) => setAddress({ ...address, postcode: e.target.value.replace(/\D/g, '').slice(0, 5) })} /></Field><Field label="City *"><input required disabled={step !== 'cart'} autoComplete="address-level2" value={address.city} onChange={(e) => setAddress({ ...address, city: e.target.value })} /></Field></div>
-          <Field label="State *"><select required disabled={step !== 'cart'} autoComplete="address-level1" value={address.state} onChange={(e) => setAddress({ ...address, state: e.target.value })}><option value="">Select state</option>{['Johor', 'Kedah', 'Kelantan', 'Kuala Lumpur', 'Labuan', 'Melaka', 'Negeri Sembilan', 'Pahang', 'Penang', 'Perak', 'Perlis', 'Putrajaya', 'Sabah', 'Sarawak', 'Selangor', 'Terengganu'].map((state) => <option key={state}>{state}</option>)}</select></Field>
-          <Field label="Contact phone *"><input required disabled={step !== 'cart'} autoComplete="tel" type="tel" value={address.phone} onChange={(e) => setAddress({ ...address, phone: e.target.value })} /></Field>
+          {savedAddresses.length > 0 && <Field label="Use a saved address">
+            <select disabled={step !== 'cart'} value={address.id ?? ''} onChange={event => {
+              const row = savedAddresses.find(entry => entry.id === Number(event.target.value));
+              if (row) setAddress(savedAddress(row));
+            }}>
+              <option value="" disabled>Custom address</option>
+              {savedAddresses.map(row => <option key={row.id} value={row.id}>{row.label}{row.is_default ? ' · Default' : ''} — {row.postcode} {row.city}</option>)}
+            </select>
+          </Field>}
+          <Field label="Recipient *"><input required disabled={step !== 'cart'} autoComplete="name" value={address.recipient_name} onChange={e => setAddress({ ...address, id: null, edited: true, recipient_name: e.target.value })} /></Field>
+          <Field label="Address line 1 *"><input required disabled={step !== 'cart'} autoComplete="address-line1" value={address.line1} onChange={(e) => setAddress({ ...address, id: null, edited: true, line1: e.target.value })} placeholder="House or unit number, street" /></Field>
+          <Field label="Address line 2"><input disabled={step !== 'cart'} autoComplete="address-line2" value={address.line2} onChange={(e) => setAddress({ ...address, id: null, edited: true, line2: e.target.value })} placeholder="Apartment, building, area (optional)" /></Field>
+          <div className="form-grid"><Field label="Postcode *"><input required disabled={step !== 'cart'} inputMode="numeric" autoComplete="postal-code" maxLength={5} pattern="\d{5}" value={address.postcode} onChange={(e) => setAddress({ ...address, id: null, edited: true, postcode: e.target.value.replace(/\D/g, '').slice(0, 5) })} /></Field><Field label="City *"><input required disabled={step !== 'cart'} autoComplete="address-level2" value={address.city} onChange={(e) => setAddress({ ...address, id: null, edited: true, city: e.target.value })} /></Field></div>
+          <Field label="State *"><select required disabled={step !== 'cart'} autoComplete="address-level1" value={address.state} onChange={(e) => setAddress({ ...address, id: null, edited: true, state: e.target.value })}><option value="">Select state</option>{['Johor', 'Kedah', 'Kelantan', 'Kuala Lumpur', 'Labuan', 'Melaka', 'Negeri Sembilan', 'Pahang', 'Penang', 'Perak', 'Perlis', 'Putrajaya', 'Sabah', 'Sarawak', 'Selangor', 'Terengganu'].map((state) => <option key={state}>{state}</option>)}</select></Field>
+          <Field label="Contact phone *"><input required disabled={step !== 'cart'} autoComplete="tel" type="tel" value={address.phone} onChange={(e) => setAddress({ ...address, id: null, edited: true, phone: e.target.value })} /></Field>
         </div>}
         {step === 'cart' && <InvoiceRequest buyer={buyer} setBuyer={setBuyer} defaultName={user?.full_name} />}
         {user?.role_id === ROLE.CUSTOMER && step === 'cart' && <fieldset className="invoice-request">
-          <legend>X-One points</legend><small>{wallet === null ? 'Balance unavailable' : `${wallet} points in your account`} · 100 points = RM 1</small>
+          <legend>X-One points</legend><small>{wallet === undefined ? 'Loading balance…' : wallet === null ? 'Balance unavailable' : `${wallet} points in your account`} · 100 points = RM 1</small>
           <Field label="Points to use"><input type="number" min="0" step="1" max={maxPoints} value={pointsInput} placeholder="0"
-            disabled={wallet === null} onChange={e => setPointsInput(e.target.value)} /></Field>
+            disabled={wallet == null} onChange={e => setPointsInput(e.target.value)} /></Field>
           <button className="btn btn-ghost" disabled={!maxPoints} onClick={() => setPointsInput(String(maxPoints))}>Use maximum ({maxPoints})</button>
           {invalidPoints && <span role="alert">Choose between 0 and {maxPoints} whole points.</span>}
         </fieldset>}

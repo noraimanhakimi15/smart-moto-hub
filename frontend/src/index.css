@@ -510,3 +510,18 @@ tbody tr:hover { background: #fcfcfd; }
   .market-heading h2 { font-size: 22px; }
   .cart-item-info img { display: block; float: none; margin-bottom: 6px; }
 }
+
+#catalogue-results { scroll-margin-top: 90px; }
+.resale-intro {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 1rem;
+  margin-bottom: 1rem;
+  padding: 1rem 1.25rem;
+  border-left: 4px solid #147553;
+  border-radius: 8px;
+  background: #edf8f2;
+  color: #134d3a;
+}
+.resale-intro p { margin: .25rem 0 0; line-height: 1.5; }
+.shop-product-summary .used-stock { color: #126749; font-weight: 600; }

@@ -68,7 +68,16 @@ export default function BookingsAdminPage() {
   return <>
     <PageHeader module="Module 3" title="Service bookings" subtitle="Review requests and manage your appointment timetable" />
     <section className="card mb">
-      <div className="card-head"><div><h2>{user.role_id === ROLE.STAFF ? 'My service timetable' : 'Workshop timetable'}</h2><p className="muted">Confirmed appointments are assigned to the staff member who accepts them.</p></div><div className="booking-week-actions"><button className="btn btn-ghost btn-sm" disabled={weekOffset === 0} onClick={() => setWeekOffset((offset) => Math.max(0, offset - 1))}>Previous</button><button className="btn btn-ghost btn-sm" onClick={() => setWeekOffset((offset) => offset + 1)}>Next week</button></div></div>
+      <div className="card-head"><div><h2>{user.role_id === ROLE.STAFF ? 'My service timetable' : 'Workshop timetable'}</h2><p className="muted">Confirmed appointments are assigned to the staff member who accepts them.</p></div><div className="booking-week-actions"><button className="btn btn-ghost btn-sm" disabled={weekOffset === 0} onClick={() => setWeekOffset((offset) => Math.max(0, offset - 1))}>Previous week</button>
+        <label>Choose another week <input type="date" min={dateKey(today)} value={dateKey(dates[0])}
+          max={dateKey(new Date(today.getTime() + 90 * 86400000))}
+          onChange={event => {
+            if (event.target.value && event.target.validity.valid) {
+              setWeekOffset(Math.floor((event.target.valueAsNumber - today.getTime()) / 604800000));
+            }
+          }} /></label>
+        <button className="btn btn-ghost btn-sm" disabled={weekOffset >= 12} onClick={() => setWeekOffset((offset) => offset + 1)}>Next week</button>
+        <button className="btn btn-ghost btn-sm" disabled={!weekOffset} onClick={() => setWeekOffset(0)}>Today</button></div></div>
       <div className="table-wrap booking-schedule-wrap"><table className="booking-schedule"><thead><tr><th scope="col">Time</th>{dates.map((date) => <th key={dateKey(date)} scope="col" className={date.getUTCDay() === 0 ? 'booking-closed' : ''}>{formatDate(date)}{date.getUTCDay() === 0 && <small>Closed</small>}</th>)}</tr></thead><tbody>{HOURS.map((hour) => <tr key={hour}><th scope="row">{pad(hour)}:00</th>{dates.map((date) => {
         const slotBookings = confirmed.filter((booking) => datePart(booking.scheduled_at) === dateKey(date) && hourPart(booking.scheduled_at) <= hour
           && (hour - hourPart(booking.scheduled_at)) * 60 < booking.duration_minutes);

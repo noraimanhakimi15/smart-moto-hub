@@ -17,8 +17,22 @@ const formatKualaLumpur = (value) => {
 export default function BookingPage() {
   const { user } = useAuth();
   const [params] = useSearchParams();
-  const [lines] = useApi('/order-items');
-  const [products] = useApi('/products');
+  return <BookingForm key={params.toString()} params={params} user={user} />;
+}
+
+function BookingForm({ params, user }) {
+  const [lines, , loadingLines] = useApi('/order-items');
+  const [returns, , loadingReturns] = useApi('/returns');
+  const [inspections, , loadingInspections] = useApi('/replacement-inspections');
+  const eligibleLines = lines.filter(line => {
+    const reserved = inspections.filter(row => row.order_item_id === line.id &&
+      !['CANCELLED', 'REJECTED'].includes(row.booking_status)).length;
+    const returned = returns.filter(row => row.order_item_id === line.id && row.status !== 'REJECTED')
+      .reduce((sum, row) => sum + row.quantity, 0);
+    return line.quantity > reserved + returned;
+  });
+  const [products, , loadingProducts] = useApi('/products');
+  const checkingParts = loadingLines || loadingProducts || loadingReturns || loadingInspections;
   const navigate = useNavigate();
   const [orders] = useApi('/orders');
   const [models] = useApi('/motorcycle-models');
@@ -29,6 +43,10 @@ export default function BookingPage() {
   const [paying, setPaying] = useState(false);
   const [saved, setSaved] = useState(null);
   const [form, setForm] = useState({ customer_name: user?.full_name ?? '', phone: user?.phone ?? '', bike_model: '', bike_year: '', registration_no: '', service_type: params.has('trade') ? 'Trade-in inspection' : params.has('order') ? 'Install purchased part' : 'Installation consultation', description: '', order_id: params.get('order') || '', order_item_id: '', part_name: '' });
+
+  const replacements = eligibleLines.filter(line => line.order_id === Number(form.order_id))
+    .map(line => ({ line, product: products.find(p => p.id === line.product_id) }))
+    .filter(({ product }) => product && product.catalog_source !== 'X-One second-hand');
 
   const today = useMemo(() => {
     const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kuala_Lumpur', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
@@ -134,11 +152,11 @@ export default function BookingPage() {
           {form.service_type === 'Trade-in inspection' && <>
             <label className="field">Old motorcycle part<input required maxLength={150} value={form.part_name} placeholder="e.g. Y15ZR rear sport rim" onChange={e => change('part_name', e.target.value)} /></label>
             <label className="field">Purchased replacement<select required value={form.order_item_id} onChange={e => change('order_item_id', e.target.value)}>
-              <option value="">Choose a part from your paid order</option>
-              {lines.filter(line => line.order_id === Number(form.order_id)).map(line => {
-                const p = products.find(item => item.id === line.product_id);
-                return p && p.catalog_source !== 'X-One second-hand' && <option key={line.id} value={line.id}>{p.name} · #{line.id}</option>;
-              })}</select></label>
+              <option value="">{checkingParts ? 'Checking parts…' : form.order_id && !replacements.length
+                ? 'No eligible replacement left on this order' : 'Choose a part from your paid order'}</option>
+              {!checkingParts && replacements.map(({ line, product }) =>
+                <option key={line.id} value={line.id}>{product.name} · #{line.id}</option>)}
+            </select></label>
           </>}
           <label className="field full">Link a paid order for free installation (optional)<select value={form.order_id} required={form.service_type === 'Trade-in inspection'} onChange={e => setForm({ ...form, order_id: e.target.value, order_item_id: '' })}><option value="">Consultation / no order — RM10 deposit applies</option>{paidOrders.map((order) => <option key={order.id} value={order.id}>Order #{order.id} · RM {Number(order.total_amount).toFixed(2)}</option>)}</select></label>
         </div>

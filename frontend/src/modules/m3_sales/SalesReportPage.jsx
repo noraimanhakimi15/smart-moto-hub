@@ -9,10 +9,14 @@ const INCLUDED = new Set(['PAID', 'PROCESSING', 'READY_FOR_PICKUP', 'SHIPPED', '
 export default function SalesReportPage() {
   const { user } = useAuth();
   const isStaff = user?.role_id === ROLE.STAFF;
-  const [filters, setFilters] = useState({ period: 'daily', date_from: '', date_to: '', channel: '', status: '', staff_id: '' });
+  const [filters, updateFilters] = useState({ period: 'daily', date_from: '', date_to: '', channel: '', status: '', staff_id: '' });
   const [data, setData] = useState({ orders: [], items: [], products: [], staff: [] });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  const setFilters = next => {
+    setLoading(true);
+    updateFilters(next);
+  };
   useEffect(() => {
     let active = true;
     const params = new URLSearchParams();
@@ -52,8 +56,10 @@ export default function SalesReportPage() {
       <button className="btn btn-ghost" onClick={() => setFilters({ period: 'daily', date_from: '', date_to: '', channel: '', status: '', staff_id: '' })}>Reset</button>
     </div>
     {error && <p className="account-error" role="alert">{error}</p>}{loading && <p className="muted">Updating report…</p>}
+    {!loading && !error && <>
     <div className="grid grid-4 mb"><StatCard label="Net sales" value={rm(revenue)} tone="accent" /><StatCard label="Cost of goods" value={rm(cost)} /><StatCard label="Gross profit" value={rm(profit)} tone="green" /><StatCard label="Margin" value={`${revenue ? ((profit / revenue) * 100).toFixed(1) : 0}%`} hint={`${valid.length} paid / active orders`} tone="blue" /></div>
-    <div className="grid grid-2 mb"><Card title={filters.period === 'daily' ? 'Revenue by day' : 'Revenue by month'}>{byPeriod.length ? <DayBars data={byPeriod} format={rm} summary={<><strong>{rm(revenue)}</strong> across {byPeriod.length} {filters.period === 'daily' ? 'trading days' : 'months'}</>} /> : <p className="muted">No sales match these filters.</p>}</Card><div className="grid"><Card title="By channel"><BarList data={byChannel} format={rm} tone="blue" /></Card><Card title="By payment method"><BarList data={byPay} format={rm} tone="green" /></Card></div></div>
+    <div className="grid grid-2 mb"><Card title={filters.period === 'daily' ? 'Revenue by day' : 'Revenue by month'}>{byPeriod.length ? <DayBars data={byPeriod} format={rm} summary={<><strong>{rm(revenue)}</strong> across {byPeriod.length} {filters.period === 'daily' ? 'trading day' : 'month'}{byPeriod.length === 1 ? '' : 's'}</>} /> : <p className="muted">No sales match these filters.</p>}</Card><div className="grid"><Card title="By channel"><BarList data={byChannel} format={rm} tone="blue" /></Card><Card title="By payment method"><BarList data={byPay} format={rm} tone="green" /></Card></div></div>
     <Card title="Top-selling parts before discounts and returns"><Table columns={[{ key: 'name', label: 'Part' }, { key: 'sold', label: 'Units sold', align: 'right' }, { key: 'rev', label: 'Revenue', align: 'right', render: (r) => rm(r.rev) }]} rows={top.slice(0, 15)} empty="No sales match these filters." /></Card>
+    </>}
   </>;
 }

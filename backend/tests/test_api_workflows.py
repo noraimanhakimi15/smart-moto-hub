@@ -24,6 +24,10 @@ def compile_mysql_enum_for_sqlite(_element, _compiler, **_kw):
 
 class ApiWorkflowTests(unittest.TestCase):
     def setUp(self):
+        # Never use a developer's live AI key in SQLite workflow tests.
+        offline = patch.dict("os.environ", {"GEMINI_API_KEY": ""})
+        offline.start()
+        self.addCleanup(offline.stop)
         self.app = create_app({
             "TESTING": True,
             "SECRET_KEY": "test-only-secret",
@@ -94,6 +98,13 @@ class ApiWorkflowTests(unittest.TestCase):
         self.assertEqual(EInvoice.query.filter_by(order_id=oid).one().status, "VOID (sandbox)")
         self.assertEqual(db.session.get(Product, 1).stock_qty, 10)
 
+    def test_orders_require_whole_and_bounded_quantities(self):
+        for values in [[True], [1.5], [0], [60, 41]]:
+            response = self.client.post("/api/orders", headers=self.headers(3, "customer"), json={
+                "order_type": "ONLINE", "items": [{"product_id": 1, "quantity": n} for n in values]})
+            self.assertEqual(response.status_code, 400)
+        self.assertEqual(SalesOrder.query.count(), 0)
+
     def test_unavailable_or_repriced_cart_does_not_create_order(self):
         for qty, expected in [(11, 22000), (1, 1999)]:
             response = self.client.post("/api/orders", headers=self.headers(3, "customer"), json={
@@ -158,6 +169,34 @@ class ApiWorkflowTests(unittest.TestCase):
             self.assertEqual(self.client.post(refund, headers=manager, json={}).get_json()["deposit_status"], "REFUNDED")
         self.assertEqual(Notification.query.filter_by(title="Deposit refunded").count(), 1)
 
+    def test_pending_return_stops_trade_in_before_and_after_booking(self):
+        customer, staff = self.headers(3, "customer"), self.headers(2, "staff")
+        when = (datetime.now(timezone(timedelta(hours=8))) + timedelta(days=4)).replace(hour=11, minute=0, second=0, microsecond=0)
+        if when.weekday() == 6:
+            when += timedelta(days=1)
+        for booked in (False, True):
+            oid = self.online_order()
+            for status in ("READY_FOR_PICKUP", "COMPLETED"):
+                self.assertEqual(self.client.put(f"/api/orders/{oid}", headers=staff, json={"status":status}).status_code, 200)
+            line = OrderItem.query.filter_by(order_id=oid).one()
+            payload = dict(order_id=oid, order_item_id=line.id, customer_name="Test", phone="0123456789",
+                           bike_model="RS150R", service_type="Trade-in inspection", description="Swap",
+                           requested_at=when.isoformat(), part_name="Used lever")
+            if booked:
+                bid = self.client.post("/api/bookings", headers=customer, json=payload).get_json()["id"]
+                self.assertEqual(self.client.put(f"/api/bookings/{bid}/decision", headers=staff,
+                    json={"status":"CONFIRMED","duration_minutes":60}).status_code, 200)
+            returned = self.client.post(f"/api/orders/{oid}/returns", headers=customer, json={
+                "order_item_id":line.id,"quantity":1,"reason":"Other","description":"Return test"})
+            self.assertEqual(returned.status_code, 201)
+            if booked:
+                response = self.client.post(f"/api/replacement-inspections/{bid}/decision", headers=staff,
+                    json={"outcome":"RESALE","notes":"Test","price":10,"points":50})
+            else:
+                response = self.client.post("/api/bookings", headers=customer, json=payload)
+            self.assertEqual(response.status_code, 409)
+        self.assertEqual(Product.query.filter_by(catalog_source="X-One second-hand").count(), 0)
+
     def test_inspection_to_marketplace_and_points(self):
         from app.m3_sales import wallet_balance
         customer, staff = self.headers(3, "customer"), self.headers(2, "staff")
@@ -184,10 +223,15 @@ class ApiWorkflowTests(unittest.TestCase):
                 self.assertEqual(wallet_balance(3), 0)
                 continue
             self.assertEqual(self.client.post(f"/api/bookings/{bid}/complete", headers=staff, json={}).status_code, 409)
+            for invalid in ({"listing_name": " "}, {"image_url": "http://example.org/image"},
+                            {"image_url": "https://user@example.org/image"}, {"image_url": 42}):
+                self.assertEqual(self.client.post(path, headers=staff, json={**inspection, **invalid}).status_code, 400)
+            inspection.update(listing_name="Silver lever", image_url="https://example.org/lever.webp")
             accepted = self.client.post(path, headers=staff, json=inspection)
             self.assertEqual(accepted.status_code, 200, accepted.get_json())
             self.assertEqual(self.client.post(path, headers=staff, json=inspection).status_code, 409)
             listing = db.session.get(Product, accepted.get_json()["listing_id"])
+            self.assertEqual((listing.name, listing.image_url), ("Silver lever", inspection["image_url"]))
             self.assertEqual((listing.stock_qty, listing.catalog_source), (1, "X-One second-hand"))
             self.assertEqual(wallet_balance(3), 170)
             self.assertEqual(self.client.put(f"/api/orders/{oid}", headers=staff, json={"status":"CANCELLED"}).status_code, 409)
@@ -607,6 +651,9 @@ class ApiWorkflowTests(unittest.TestCase):
         }
         invalid_evidence = self.client.post(f"/api/orders/{order_id}/returns", headers=customer_headers, json={**request_body, "evidence_url": "javascript:alert(1)"})
         self.assertEqual(invalid_evidence.status_code, 400, invalid_evidence.get_json())
+        for change in ({"quantity": 1.5}, {"quantity": True}, {"evidence_url": "https://[invalid"}):
+            invalid = self.client.post(f"/api/orders/{order_id}/returns", headers=customer_headers, json={**request_body, **change})
+            self.assertEqual(invalid.status_code, 400)
         requested = self.client.post(f"/api/orders/{order_id}/returns", headers=customer_headers, json=request_body)
         self.assertEqual(requested.status_code, 201, requested.get_json())
         return_id = requested.get_json()["id"]
@@ -674,7 +721,15 @@ class ApiWorkflowTests(unittest.TestCase):
         self.assertEqual(rows[0]["id"], first_id)
         self.assertGreaterEqual(len(self.client.get("/api/notifications", headers=customer_headers).get_json()), 3)
 
-    @patch.dict("os.environ", {"GEMINI_API_KEY": ""})
+    def test_chatbot_finds_exact_catalogue_code(self):
+        response = self.client.post("/api/chatbot/ask", json={"message": "Show me test-pad"})
+        self.assertEqual(response.get_json()["provider"], "Catalogue")
+        self.assertEqual([p["sku"] for p in response.get_json()["products"]], ["TEST-PAD"])
+
+    def test_chatbot_does_not_substitute_unrelated_parts(self):
+        response = self.client.post("/api/chatbot/ask", json={"message": "RS150R panniers"})
+        self.assertEqual(response.get_json()["products"], [])
+
     def test_chatbot_uses_faq_and_compatible_database_records(self):
         faq = self.client.post("/api/chatbot/ask", json={"message": "What are opening hours?"})
         self.assertEqual(faq.status_code, 200, faq.get_json())

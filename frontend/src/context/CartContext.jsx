@@ -24,8 +24,8 @@ function SessionCart({ children, storageKey }) {
     const key = `${product.id}:${JSON.stringify(Object.entries(options).sort(([a], [b]) => a.localeCompare(b)))}`;
     const currentForProduct = prev.filter((item) => item.product.id === product.id).reduce((sum, item) => sum + item.quantity, 0);
     if (currentForProduct >= Number(product.stock_qty)) return prev;
-    const amount = Math.max(1, Math.min(Number(quantity) || 1, Number(product.stock_qty) - currentForProduct));
-    if (!amount) return prev;
+    const amount = Math.max(1, Math.min(Number(quantity) || 1, Math.min(100, Number(product.stock_qty)) - currentForProduct));
+    if (amount <= 0) return prev;
     const found = prev.find((item) => item.key === key);
     if (found) return prev.map((item) => item.key === key ? { ...item, quantity: item.quantity + amount } : item);
     return [...prev, { product, quantity: amount, selected_options: options, key }];
@@ -34,8 +34,8 @@ function SessionCart({ children, storageKey }) {
     const target = prev.find((item) => item.key === id || item.product.id === id);
     if (!target) return prev;
     const siblingQty = prev.filter((item) => item.product.id === target.product.id && item.key !== target.key).reduce((sum, item) => sum + item.quantity, 0);
-    const max = Math.max(1, Number(target.product.stock_qty) - siblingQty);
-    return prev.map((item) => item.key === target.key ? { ...item, quantity: Math.max(1, Math.min(Number(q) || 1, max)) } : item);
+    const max = Math.max(1, Math.min(100, Number(target.product.stock_qty)) - siblingQty);
+    return prev.map((item) => item.key === target.key ? { ...item, quantity: Math.max(1, Math.min(Math.floor(Number(q)) || 1, max)) } : item);
   });
   const remove = (id) => setItems((prev) => {
     const target = prev.find((item) => item.key === id || item.product.id === id);

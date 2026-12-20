@@ -20,6 +20,7 @@ const PROMO_SLIDES = [
   { eyebrow: 'NEW ARRIVALS', title: 'Fresh in the shop', action: 'Browse new arrivals', target: 'new' },
   { eyebrow: 'PROMOTIONS', title: 'Workshop offers', action: 'View promotions', target: 'promo' },
 ];
+const generalAccessories = new Set(['X1-GRIP-PAIR', 'X1-GUARD-HAND', 'X1-LUBE-CHAIN']);
 const COLLECTIONS = { featured: 'Top products', new: 'New arrivals', promo: 'Promotions', used: 'Second-hand marketplace', all: 'All products' };
 
 function ProductTile({ group, open }) {
@@ -31,7 +32,7 @@ function ProductTile({ group, open }) {
       : <span className="product-thumb shop-product-placeholder" aria-hidden="true">{ICON[product.category_id] ?? '🏍️'}</span>}
     <strong className="shop-product-name">{product.catalog_source === 'X-One second-hand' && 'Used · '}{group.name}</strong>
     <span className="shop-product-summary"><span className="price">{group.variants.length > 1 && 'From '}{rm(group.price)}</span>
-      {group.stock === 0 ? <small>Sold out</small> : group.variants.length > 1 && <small>{group.variants.length} options</small>}
+      {product.catalog_source === 'X-One second-hand' && group.stock > 0 ? <small className="used-stock">One available</small> : group.stock === 0 ? <small>Sold out</small> : group.variants.length > 1 && <small>{group.variants.length} options</small>}
     </span>
   </button>;
 }
@@ -119,7 +120,7 @@ export default function ShopPage() {
 
   const fitIds = model ? compat.filter((row) => row.motorcycle_model_id === Number(model)).map((row) => row.product_id) : null;
   const filtered = products.filter((product) => product.is_active
-    && (!fitIds || fitIds.includes(product.id))
+    && (!fitIds || fitIds.includes(product.id) || generalAccessories.has(product.sku))
     && (!cat || product.category_id === Number(cat))
     && (!inStockOnly || product.stock_qty > 0)
     && (!minPrice || currentPrice(product) >= Number(minPrice))
@@ -146,6 +147,10 @@ export default function ShopPage() {
     return 0;
   });
   const totalPages = Math.max(1, Math.ceil(sortedGroups.length / pageSize));
+  const changePage = (number) => {
+    setPage(number);
+    document.getElementById('catalogue-results')?.scrollIntoView({ block: 'start' });
+  };
   const visiblePage = Math.min(page, totalPages);
   const selectedVariant = activeDetailsGroup?.variants.find((variant) => variant.key === selectedVariantKey)
     ?? (detailsGroup ? detailsGroup.variants[0] : linkedVariant)
@@ -154,7 +159,7 @@ export default function ShopPage() {
   const selectedProduct = selectedVariant?.product;
   const m = models.find((entry) => entry.id === Number(model));
   const inCart = (id) => items.filter((item) => item.product.id === id).reduce((sum, item) => sum + item.quantity, 0);
-  const remainingStock = (product) => Math.max(0, Number(product?.stock_qty ?? 0) - inCart(product?.id));
+  const remainingStock = (product) => Math.max(0, Math.min(100, Number(product?.stock_qty ?? 0)) - inCart(product?.id));
   const compatibleModels = (productId) => compat.filter((row) => row.product_id === productId).map((row) => models.find((bike) => bike.id === row.motorcycle_model_id)).filter(Boolean);
   const allOptions = selectedProduct?.variant_options ?? {};
   const displayOptions = Object.entries(allOptions).filter(([name]) => !MODEL_OPTION.test(name));
@@ -198,6 +203,7 @@ export default function ShopPage() {
     window.scrollTo({ top: 0 });
   };
   const shelves = {
+    used: allGroups.filter(group => group.product.catalog_source === 'X-One second-hand' && group.stock > 0),
     featured: allGroups.filter(group => group.variants.some(({ product }) => product.is_featured)),
     new: allGroups.filter(group => group.variants.some(({ product }) => product.is_new_arrival)),
     promo: catalogGroups(products.filter(p => p.is_active && currentPrice(p) < Number(p.selling_price)), models),
@@ -218,7 +224,8 @@ export default function ShopPage() {
       <input aria-label="Maximum price" type="number" min="0" placeholder="Max RM" value={maxPrice} onChange={(event) => setMaxPrice(event.target.value)} />
       <select aria-label="Sort products" value={sort} onChange={(event) => setSort(event.target.value)}><option value="recommended">Recommended</option><option value="price-low">Price: low to high</option><option value="price-high">Price: high to low</option><option value="name">Name: A to Z</option><option value="stock">Availability</option></select>
       <label className="btn btn-ghost"><input type="checkbox" style={{ width: 'auto' }} checked={inStockOnly} onChange={(event) => setInStockOnly(event.target.checked)} /> In stock only</label>
-      {m && <Badge tone="accent">Showing parts for {m.brand} {m.model}</Badge>}
+      {(model || cat || q || minPrice || maxPrice || inStockOnly || sort !== 'recommended') && <button type="button" className="link-btn" onClick={() => browse(requestedCollection)}>Clear filters</button>}
+      {m && <Badge tone="accent">For {m.brand} {m.model} · includes general accessories</Badge>}
     </div>
 
     {!browsing && !loadingProducts && <>
@@ -246,19 +253,25 @@ export default function ShopPage() {
         <div className="category-directory">{categories.map(category => <button key={category.id}
           onClick={() => browse('all', '', String(category.id))}>{category.name} <span aria-hidden="true">↗</span></button>)}</div>
       </section>
+      {shelves.used.length > 0 && shelf('used', 'Check back for inspected trade-ins.')}
       {shelf('new', 'New arrivals will appear here.')}
       {shelves.promo.length > 0 && shelf('promo', 'There are no active promotions today.')}
     </>}
-    <section className="market-section">
+    <section className="market-section" id="catalogue-results">
     <div className="market-heading"><h2>{COLLECTIONS[collection]}</h2>
       {browsing ? <button className="link-btn" onClick={() => browse(null)}>Back to shop home</button>
         : <button className="link-btn" onClick={() => browse('all')}>See all <span aria-hidden="true">→</span></button>}</div>
+    {collection === 'used' && <div className="resale-intro">
+      <div><strong>Give a part a second ride</strong>
+        <p>Each listing is a single workshop trade-in. Read the condition notes and check the fit before buying.</p></div>
+      <div><strong>Replacing a part?</strong><p>After checkout, open My Orders and choose Book inspection to request a trade-in for points.</p></div>
+    </div>}
     <div className="product-grid product-grid-shop">
       {sortedGroups.slice((visiblePage - 1) * pageSize, visiblePage * pageSize).map(group =>
         <ProductTile key={group.key} group={group} open={openDetails} />)}
       {!sortedGroups.length && <p className="muted">{loadingProducts ? 'Loading parts…' : 'No products match this selection.'}</p>}
     </div>
-    {sortedGroups.length > pageSize && <nav className="shop-pagination" aria-label="Product pages"><button type="button" className="btn btn-ghost" disabled={visiblePage === 1} onClick={() => setPage(visiblePage - 1)}>Previous</button><span>Page {visiblePage} of {totalPages} · {sortedGroups.length} listings</span><button type="button" className="btn btn-ghost" disabled={visiblePage >= totalPages} onClick={() => setPage(visiblePage + 1)}>Next</button></nav>}
+    {sortedGroups.length > pageSize && <nav className="shop-pagination" aria-label="Product pages"><button type="button" className="btn btn-ghost" disabled={visiblePage === 1} onClick={() => changePage(visiblePage - 1)}>Previous</button><span>Page {visiblePage} of {totalPages} · {sortedGroups.length} listings</span><button type="button" className="btn btn-ghost" disabled={visiblePage >= totalPages} onClick={() => changePage(visiblePage + 1)}>Next</button></nav>}
 
     </section>
 
@@ -269,11 +282,11 @@ export default function ShopPage() {
         <div className="product-detail-meta"><span>SKU: {selectedProduct.sku}</span><span>{categories.find((entry) => entry.id === selectedProduct.category_id)?.name ?? 'Motorcycle parts'}</span><span>{selectedProduct.stock_qty > 0 ? `${remainingStock(selectedProduct)} available` : 'Out of stock'}</span></div>
         {activeDetailsGroup.variants.some((variant) => variant.label) && <Field label="Model / variation"><div className="product-variation-list">{activeDetailsGroup.variants.filter((variant) => variant.label).map((variant) => <button type="button" key={variant.key} className={`product-variation ${variant.key === selectedVariantKey ? 'active' : ''}`} onClick={() => chooseVariant(variant)}><span>{variant.label}</span><small className="variation-meta">{rm(currentPrice(variant.product))} · {variant.product.stock_qty} in stock</small></button>)}</div></Field>}
         {displayOptions.map(([name, values]) => <Field key={`${selectedProduct.id}-${name}`} label={name}><div className="product-variation-list">{values.map((value) => <button type="button" className={`product-variation ${optionsForSelection[name] === value ? 'active' : ''}`} key={value} onClick={() => setSelectedOptions((current) => ({ ...(current ?? selectedVariant?.options ?? {}), [name]: value }))}>{value}</button>)}</div></Field>)}
-        <Field label={`Quantity${selectedProduct.stock_qty ? ` (up to ${remainingStock(selectedProduct)})` : ''}`}><input aria-label="Product quantity" type="number" min="1" max={remainingStock(selectedProduct)} value={quantity} disabled={remainingStock(selectedProduct) === 0} onChange={(event) => setQuantity(Math.max(1, Math.min(remainingStock(selectedProduct), Number(event.target.value) || 1)))} /></Field>
-        <section><h3>Product description</h3><p className="product-detail-description">{selectedProduct.description || 'Product information will be added soon.'}</p></section>
-        <section><h3>Fitment and details</h3><p className="product-detail-description">Fits: {compatibleModels(selectedProduct.id).map((bike) => `${bike.brand} ${bike.model}${bike.year_from ? ` (${bike.year_from}–${bike.year_to ?? 'present'})` : ''}`).join(', ') || selectedVariant?.label || 'Ask staff to confirm compatibility.'}</p><p className="product-detail-description">Product images are illustrative. Stock and fitment shown are demo records. Confirm model year and fitment with shop staff before purchase.</p></section>
+        <Field label={`Quantity${selectedProduct.stock_qty ? ` (up to ${remainingStock(selectedProduct)})` : ''}`}><input aria-label="Product quantity" type="number" min="1" max={remainingStock(selectedProduct)} value={quantity} disabled={remainingStock(selectedProduct) === 0} onChange={(event) => setQuantity(Math.max(1, Math.min(100, remainingStock(selectedProduct), Math.floor(Number(event.target.value)) || 1)))} /></Field>
+        <section><h3>{selectedProduct.catalog_source === 'X-One second-hand' ? 'Condition & inspection' : 'Product description'}</h3><p className="product-detail-description">{selectedProduct.description || 'Product information will be added soon.'}</p></section>
+        <section><h3>Fitment and details</h3><p className="product-detail-description">{generalAccessories.has(selectedProduct.sku) ? 'Universal application · check the requirements above before ordering.' : compatibleModels(selectedProduct.id).map((bike) => `${bike.brand} ${bike.model}${bike.year_from ? ` (${bike.year_from}–${bike.year_to ?? 'present'})` : ''}`).join(', ') || 'Ask staff to confirm compatibility.'}</p><p className="product-detail-description">Illustrative photos · Training catalogue. Confirm fitment with the workshop before purchase.</p></section>
         <section><h3>Delivery and returns</h3><p className="product-detail-description">Courier delivery is RM 10 in this demo. After delivery, eligible online orders can request a return within 7 days. Refunds are simulated and are not sent to a bank.</p></section>
-        <small className="muted">Product code: {selectedProduct.sku}{selectedProduct.catalog_source ? ` · Demo source: ${selectedProduct.catalog_source}` : ''}</small>
+        <small className="muted">Product code: {selectedProduct.sku}</small>
       </div>}
     </Modal>
   </>;

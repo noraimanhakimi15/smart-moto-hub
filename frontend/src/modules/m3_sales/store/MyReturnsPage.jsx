@@ -29,13 +29,18 @@ export default function MyReturnsPage() {
   const [error, setError] = useState('');
 
   const mine = orders.filter((order) => order.customer_id === user?.id);
-  const eligible = mine.filter((order) => order.order_type === 'ONLINE' && ['DELIVERED', 'COMPLETED'].includes(order.status) && withinReturnWindow(order));
-  const requestItems = selectedOrder ? items.filter((item) => item.order_id === selectedOrder.id) : [];
+  const availableItems = items.map(item => ({
+    ...item,
+    remaining: item.quantity - returns.reduce((count, request) =>
+      request.order_item_id === item.id && request.status !== 'REJECTED' ? count + request.quantity : count, 0),
+  })).filter(item => item.remaining > 0);
+  const eligible = mine.filter((order) => availableItems.some(item => item.order_id === order.id) && order.order_type === 'ONLINE' && ['DELIVERED', 'COMPLETED'].includes(order.status) && withinReturnWindow(order));
+  const requestItems = selectedOrder ? availableItems.filter((item) => item.order_id === selectedOrder.id) : [];
   const selectedItem = requestItems.find((item) => item.id === Number(itemId));
   const myReturns = useMemo(() => returns.filter((row) => row.customer_id === user?.id), [returns, user?.id]);
 
   const startRequest = (order) => {
-    const orderItems = items.filter((item) => item.order_id === order.id);
+    const orderItems = availableItems.filter((item) => item.order_id === order.id);
     setSelectedOrder(order);
     setItemId(orderItems[0] ? String(orderItems[0].id) : '');
     setQuantity(1); setReason(REASONS[0]); setDescription(''); setEvidenceUrl(''); setError('');
@@ -79,6 +84,7 @@ export default function MyReturnsPage() {
         { key: 'item', label: 'Item', render: (row) => itemLabel(items.find((item) => item.id === row.order_item_id) ?? { product_id: 0 }) },
         { key: 'quantity', label: 'Qty', align: 'right' },
         { key: 'reason', label: 'Reason' },
+        { key: 'staff_note', label: 'Shop response', render: row => row.staff_note || '—' },
         { key: 'refund_amount', label: 'Refund', align: 'right', render: (row) => row.refund_amount > 0 ? rm(row.refund_amount) : '—' },
         { key: 'status', label: 'Status', render: (row) => <Badge tone={tone(row.status)}>{row.status}</Badge> },
         { key: 'created_at', label: 'Requested', render: (row) => when(row.created_at) },
@@ -87,9 +93,9 @@ export default function MyReturnsPage() {
     <Modal open={!!selectedOrder} title={selectedOrder ? `Return request · ORD-${selectedOrder.id}` : ''} onClose={() => !busy && setSelectedOrder(null)} footer={<><button className="btn btn-ghost" disabled={busy} onClick={() => setSelectedOrder(null)}>Cancel</button><button className="btn" disabled={busy || !selectedItem || !description.trim()} onClick={submit}>{busy ? 'Submitting…' : 'Submit request'}</button></>}>
       {selectedOrder && <div className="form-grid">
         {error && <p className="booking-error full" role="alert">{error}</p>}
-        <div className="full muted">Requests must be made within 7 days of delivery or completion. This school-project flow records a demo decision; it does not send money.</div>
-        <div className="full"><Field label="Order item"><select value={itemId} onChange={(event) => { setItemId(event.target.value); setQuantity(1); }}>{requestItems.map((item) => <option key={item.id} value={item.id}>{itemLabel(item)} · bought {item.quantity}</option>)}</select></Field></div>
-        <Field label="Quantity"><input type="number" min="1" max={selectedItem?.quantity ?? 1} value={quantity} onChange={(event) => setQuantity(Math.max(1, Math.min(selectedItem?.quantity ?? 1, Number(event.target.value) || 1)))} /></Field>
+        <div className="full muted">Requests must be made within 7 days of delivery or completion. Refunds are simulated. No funds are transferred.</div>
+        <div className="full"><Field label="Order item"><select value={itemId} onChange={(event) => { setItemId(event.target.value); setQuantity(1); }}>{requestItems.map((item) => <option key={item.id} value={item.id}>{itemLabel(item)} · {item.remaining} eligible</option>)}</select></Field></div>
+        <Field label="Quantity"><input type="number" min="1" max={selectedItem?.remaining ?? 1} value={quantity} onChange={(event) => setQuantity(Math.max(1, Math.min(selectedItem?.remaining ?? 1, Math.floor(Number(event.target.value)) || 1)))} /></Field>
         <Field label="Reason"><select value={reason} onChange={(event) => setReason(event.target.value)}>{REASONS.map((entry) => <option key={entry}>{entry}</option>)}</select></Field>
         <div className="full"><Field label="Describe the issue"><textarea rows={4} maxLength={1000} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Tell the shop what happened." /></Field></div>
         <div className="full"><Field label="Evidence image URL (optional)"><input type="url" maxLength={500} value={evidenceUrl} onChange={(event) => setEvidenceUrl(event.target.value)} placeholder="https://…" /></Field></div>

@@ -14,7 +14,7 @@ from ..utils import catalogue_product, current_user_id, record_audit, register_c
 bp = Blueprint("m4_chatbot", __name__, url_prefix="/api")
 
 _GREETING_TERMS = {"hi", "hello", "hey", "salam", "assalamualaikum", "morning", "afternoon", "evening"}
-_STOP_WORDS = {"a", "an", "the", "are", "is", "do", "does", "what", "when", "where", "how", "can", "i", "you", "your", "my", "me", "please", "tell", "about", "of", "for", "to", "in", "on", "and"}
+_STOP_WORDS = {"a", "an", "the", "are", "is", "do", "does", "what", "when", "where", "how", "can", "i", "you", "your", "my", "me", "please", "tell", "about", "of", "for", "to", "in", "on", "and", "need", "find", "show", "have", "parts", "part", "bike", "motorcycle", "yamaha", "honda"}
 _ALIASES = {"open": "opening", "opened": "opening", "hour": "hours", "pads": "pad", "sprockets": "sprocket", "brakes": "brake", "chains": "chain", "oils": "oil"}
 
 def _terms(text):
@@ -140,14 +140,22 @@ def ask():
     faq = None if is_greeting else _find_faq(question)
     products = []
     tokens = sorted(term for term in _terms(question) if len(term) >= 3 and (not model or term != model.model.lower()))
-    if model:
+    # Codes take priority over word matches, including model codes inside SKUs.
+    codes = re.findall(r"\b[A-Z0-9]+(?:-[A-Z0-9]+)+\b", question.upper())
+    exact = Product.query.filter(Product.sku.in_(codes), Product.is_active.is_(True),
+                                 Product.stock_qty > 0).limit(8).all() if codes else []
+    if exact:
+        products = exact
+        model = None
+        faq = None
+    elif model:
         query = Product.query.join(ProductCompatibility, ProductCompatibility.product_id == Product.id).filter(
             ProductCompatibility.motorcycle_model_id == model.id, Product.is_active.is_(True), Product.stock_qty > 0
         )
         relevant = [or_(Product.name.ilike(f"%{token}%"), Product.description.ilike(f"%{token}%")) for token in tokens]
         if relevant:
             narrowed = query.filter(or_(*relevant)).order_by(Product.selling_price).limit(8).all()
-            products = narrowed or query.order_by(Product.selling_price).limit(8).all()
+            products = narrowed
         else:
             products = query.order_by(Product.selling_price).limit(8).all()
     elif tokens:
@@ -156,8 +164,11 @@ def ask():
 
     recommended = [product.id for product in products]
     history = data.get("history", [])
-    reply = _gemini_answer(question, history, faq, products, model)
-    if reply:
+    reply = None if exact else _gemini_answer(question, history, faq, products, model)
+    if exact:
+        reply = "These product codes are in stock. Open the listing to check options and fitment."
+        provider = "Catalogue"
+    elif reply:
         provider = "Gemini AI"
     elif is_greeting:
         reply = "Hi! Ask me in your own words about motorcycle parts, fitment, stock, prices or shop information."
