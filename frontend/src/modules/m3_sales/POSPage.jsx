@@ -58,7 +58,7 @@ export default function POSPage() {
 
   return (
     <>
-      <PageHeader module="Module 3" title="Point of Sale" subtitle={`Cashier: ${user.full_name}`} />
+      <PageHeader title="Point of Sale" subtitle={`Cashier: ${user.full_name}`} />
       <div className="pos">
         <div>
           <div className="toolbar">

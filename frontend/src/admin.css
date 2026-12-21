@@ -196,6 +196,7 @@
 .toast { padding: 12px 20px; border-radius: 6px; background: var(--ink); color: #fff; font-weight: 500; box-shadow: 0 8px 24px rgba(0, 0, 0, .25); }
 .api-alert { position: fixed; z-index: 9999; top: 16px; right: 16px; left: auto; display: flex; align-items: center; gap: 14px; max-width: min(460px, calc(100vw - 32px)); padding: 12px 14px 12px 18px; border-radius: 6px; background: #9f1a1a; color: #fff; font-family: Barlow, 'Segoe UI', system-ui, sans-serif; font-size: 15px; box-shadow: 0 8px 24px rgba(0, 0, 0, .25); }
 .api-alert button { min-height: 32px; padding: 4px 10px; border: 1px solid #ffffff80; border-radius: 5px; background: transparent; color: inherit; font: inherit; font-size: 14px; cursor: pointer; }
+:is(.login-page, .recovery-page) .form-note { margin: 0; padding: 10px 14px; border-radius: 6px; background: var(--green-soft, #e8f5ec); color: #1d5c32; font-weight: 500; }
 :is(.login-page, .recovery-page) .form-error { margin: 0; padding: 10px 14px; border-radius: 6px; background: var(--red-soft); color: #8f1717; font-weight: 500; }
 
 /* ---------- Point of sale ---------- */
@@ -344,3 +345,4 @@
   .admin-shell { display: block; background: #fff; }
   .admin-shell .admin-main { padding: 0; }
 }
+.admin-shell .stat-big { margin: 0 0 6px; font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; }

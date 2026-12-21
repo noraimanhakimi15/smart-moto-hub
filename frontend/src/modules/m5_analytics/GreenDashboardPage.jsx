@@ -38,7 +38,7 @@ export default function GreenDashboardPage() {
 
   return (
     <>
-      <PageHeader module="Module 5" title="Green Analytics & Finance Insights" subtitle="ESG figures and cash-flow trends for the owner"
+      <PageHeader title="Green Analytics & Finance Insights" subtitle="ESG figures and cash-flow trends for the owner"
         actions={<button className="btn btn-ghost" onClick={() => window.print()}>Export ESG report</button>} />
       <div className="grid grid-4 mb">
         <StatCard label="CO₂e avoided (delivery)" value={`${co2Trips.toFixed(1)} kg`} hint={`${tripsSaved} trip${tripsSaved === 1 ? "" : "s"} saved`} tone="green" />

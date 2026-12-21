@@ -39,6 +39,12 @@ export default function MonthlyTarget() {
         <div className="target-track" role="progressbar" aria-label="Monthly sales target achieved" aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.min(100, Math.round(percentage))}><span style={{ width: `${Math.min(100, percentage)}%` }} /></div>
         <p>{percentage.toFixed(1)}% of {rm(target)} · {current.sales >= target ? 'target reached' : `${rm(target - current.sales)} to go`}</p>
       </> : !editing && <p>No target set for this month yet.</p>}
+      {editing && <div className="target-suggestion">
+        <p>Last month: {rm(full.sales)}</p>
+        {Number(full.sales) > 0 ? <button type="button" className="btn btn-line btn-sm" onClick={() => setDraft((Number(full.sales)*1.05).toFixed(2))}>
+          Use {rm(Number(full.sales)*1.05)} (+5%)
+        </button> : <p>Enter your first monthly goal below.</p>}
+      </div>}
       {editing && <form className="target-form" onSubmit={save}><label htmlFor="sales-target">Monthly sales target (RM)</label>
         <input id="sales-target" type="number" required autoFocus min=".01" max="999999999999.99" step=".01" value={draft} onChange={e => setDraft(e.target.value)} />
         <button className="btn btn-ink" disabled={saving}>Save target</button>

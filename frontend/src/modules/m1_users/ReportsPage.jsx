@@ -23,7 +23,7 @@ function Reply({ report, send, busy }) {
 export default function ReportsPage({ boss = false }) {
   const [params, setParams] = useSearchParams();
   const [rows, setRows] = useState([]);
-  const [filter, setFilter] = useState('');
+  const [filter, setFilter] = useState(params.get('open') ? 'Unresolved' : '');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
@@ -36,7 +36,7 @@ export default function ReportsPage({ boss = false }) {
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [refresh]);
-  const visible = rows.filter(r => !filter || r.status === filter);
+  const visible = rows.filter(r => !filter || r.status === filter || (filter === 'Unresolved' && r.status !== 'Resolved'));
   const selected = params.get('id');
   const report = selected ? visible.find(r => String(r.id) === selected) : visible[0];
   async function send(path, body, form) {
@@ -68,7 +68,7 @@ export default function ReportsPage({ boss = false }) {
         </Card>}
         <Card title="Report history">
           <select aria-label="Filter reports" value={filter} onChange={e => { setFilter(e.target.value); setParams({}); }}>
-            <option value="">All statuses</option>{states.map(s => <option key={s}>{s}</option>)}
+            <option value="">All statuses</option><option>Unresolved</option>{states.map(s => <option key={s}>{s}</option>)}
           </select>
           {loading ? <p>Loading…</p> : !visible.length && <p>{filter ? <button className="link-btn" onClick={() => { setFilter(''); setParams({}); }}>No matches. Show all reports</button> : boss ? 'All caught up. New reports will appear here.' : 'Your first report and the shop’s replies will appear here.'}</p>}
           {visible.map(r => <button className="report-row" key={r.id} aria-pressed={report?.id === r.id} disabled={busy} onClick={() => setParams({id:r.id})}>

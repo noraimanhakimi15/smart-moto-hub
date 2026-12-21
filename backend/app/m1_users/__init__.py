@@ -44,8 +44,12 @@ def register():
         password_hash=generate_password_hash(password),
     )
     db.session.add(user)
+    mail = verification.email_ready()
+    args = None
     try:
         db.session.flush()
+        # Without email settings (e.g. a teammate's laptop) accounts work at once.
+        args = verification.issue(user, mail) if mail else None
         # Registration is public, so there is no JWT actor to read yet.
         db.session.add(AuditLog(
             user_id=user.id,
@@ -58,7 +62,9 @@ def register():
     except IntegrityError:
         db.session.rollback()
         return jsonify(error="Email is already registered"), 409
-    return jsonify(user.to_dict()), 201
+    if args:
+        verification.queue(args)
+    return jsonify({**user.to_dict(), "verification_required": bool(args)}), 201
 
 
 @bp.post("/users/login")
@@ -74,6 +80,8 @@ def login():
         return jsonify(error="Invalid email or password"), 401
     if not user.is_active:
         return jsonify(error="This account is disabled"), 403
+    if user.role.name == "customer" and verification.is_pending(user):
+        return jsonify(error="Confirm your email first. Open the link we sent to your inbox (check spam too).", code="email_unverified"), 403
     pending = session.pop("google_link", None)
     if data.get("link_google") is True:
         if (user.role.name != "customer" or not pending or pending["id"] != user.id
@@ -426,6 +434,10 @@ def oauth_callback(provider):
     else:
         user = User.query.filter_by(email=email).first()
         if user is not None:
+            if provider == "google" and user.role.name == "customer":
+                # Google has confirmed this address, so the account is verified.
+                verification.mark_verified(user, "Google")
+                db.session.commit()
             if (provider == "google" and user.is_active and user.role.name == "customer"
                     and not OAuthIdentity.query.filter_by(provider="google", user_id=user.id).first()):
                 session["google_link"] = dict(id=user.id, email=email, sub=str(subject), expires=time.time()+300)
@@ -490,3 +502,5 @@ def oauth_callback(provider):
     return redirect(f"{current_app.config['FRONTEND_URL']}/#/auth/callback?{callback_query}")
 
 from . import reports  # register customer support routes
+from . import verification  # email confirmation routes
+from . import close_account  # customers deleting their own account

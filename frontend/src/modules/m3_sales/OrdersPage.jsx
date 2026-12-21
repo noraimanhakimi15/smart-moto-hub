@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { PageHeader, Table, Badge, Modal, Field, Card, StatCard, BarList } from '../../components/ui.jsx';
 import { StatusBadge } from '../../pages/DashboardPage.jsx';
 import { useApi, rm, when, shopDay } from '../../hooks/useApi.js';
@@ -15,6 +15,8 @@ export default function OrdersPage({ posReview = false }) {
   const [products] = useApi('/products');
   const [users] = useApi('/users');
   const [invoices] = useApi('/e-invoices');
+  const [params, setParams] = useSearchParams();
+  const focusOrder = !posReview && params.get('order');
   const [type, setType] = useState('');
   const [cashier, setCashier] = useState('');
   const [from, setFrom] = useState('');
@@ -25,6 +27,7 @@ export default function OrdersPage({ posReview = false }) {
 
   const uName = (id) => users.find((u) => u.id === id)?.full_name;
   const rows = orders.filter(order => {
+    if (focusOrder && String(order.id) !== focusOrder) return false;
     const channel = posReview ? 'POS' : type;
     const day = shopDay(order.created_at);
     return (!channel || order.order_type === channel) && (!status || order.status === status)
@@ -60,6 +63,7 @@ export default function OrdersPage({ posReview = false }) {
         subtitle={posReview ? 'Compare cashier sales, inspect receipts and review corrections.' : 'Customer orders and fulfilment'}
         actions={!posReview && <Link to="/admin/pos" className="btn">{user.role_id === ROLE.MANAGER ? 'Counter Sales' : 'New POS sale'}</Link>} />
       <div className="toolbar report-filters">
+        {focusOrder && <button className="btn btn-ghost" onClick={() => setParams({})}>ORD-{focusOrder} × Show all orders</button>}
         {posReview ? <>
           <label>Cashier<select value={cashier} onChange={e => setCashier(e.target.value)}><option value="">All cashiers</option>
             {users.filter(u => orders.some(o => o.order_type === 'POS' && o.staff_id === u.id)).map(u => <option key={u.id} value={u.id}>{u.full_name}</option>)}</select></label>

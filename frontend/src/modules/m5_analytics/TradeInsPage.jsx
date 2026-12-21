@@ -29,7 +29,16 @@ export default function TradeInsPage() {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
-  const [editing, setEditing] = useState(null);
+  const [editing, edit] = useState(null);
+  const [step, setStep] = useState(1);
+  function setEditing(value) {
+    if (!value) setStep(1);
+    edit(value);
+  }
+  const listingError = editing?.status !== 'LISTED' ? '' :
+    !['GOOD','FAIR'].includes(editing.item_condition) ? 'Only Good or Fair parts can be listed. Go back to review condition.' :
+    !editing.listing_id && !editing.category_id ? 'Choose a marketplace category.' :
+    !(editing.resale_price > 0) ? 'Enter a positive resale price.' : '';
   const save = async () => {
     const rec = { ...editing, customer_id: editing.customer_id ? Number(editing.customer_id) : null, resale_price: editing.resale_price === '' ? null : editing.resale_price === null ? null : Number(editing.resale_price) };
     if (busy || rec.preparing || !rec.product_desc.trim()) return;
@@ -97,29 +106,39 @@ export default function TradeInsPage() {
             <footer><button className="link-btn" onClick={() => setEditing({ ...row })}>Open inspection →</button>
               </footer>
           </article>)}
-          {!cards.length && <p className="lane-empty">No matching inspections.</p>}
+          {!cards.length && <p className="lane-empty">No items here. Check the other stages or clear your filters.</p>}
         </section>;
       })}</div>}
       <Modal open={!!editing} title={editing?.id ? 'Edit trade-in' : 'Log trade-in'} onClose={() => setEditing(null)}
-        footer={<><button className="btn btn-ghost" onClick={() => setEditing(null)}>Cancel</button><button className="btn" disabled={busy || editing?.preparing || !editing?.product_desc?.trim()} onClick={save}>{editing?.status === 'LISTED' ? 'Save & publish' : 'Save inspection'}</button></>}>
+        footer={<><button className="btn btn-ghost" onClick={() => setEditing(null)}>Cancel</button>{step === 1 ? <button className="btn" disabled={!editing?.product_desc?.trim() || editing?.preparing} onClick={() => setStep(2)}>Next</button> : <><button className="btn btn-ghost" disabled={busy} onClick={() => setStep(1)}>Back</button><button className="btn" disabled={busy || editing?.preparing || !editing?.product_desc?.trim() || !!listingError} onClick={save}>{editing?.status === 'LISTED' ? 'Save & publish' : 'Save inspection'}</button></>}</>}>
         {editing && (
-          <div className="form-grid">
+          <div className="form-grid" key={step}>
+            <strong className="full" aria-live="polite">{step === 1 ? '1 of 2 · Inspect the part' : '2 of 2 · Choose what happens next'}</strong>
+            {step === 1 ? <>
             <div className="full"><Field label="Item description"><input value={editing.product_desc} onChange={(e) => setEditing({ ...editing, product_desc: e.target.value })} /></Field></div>
             <PartPhoto item={editing} setItem={setEditing} />
-            <Field label="Condition"><select value={editing.item_condition ?? 'UNKNOWN'} onChange={(e) => setEditing({ ...editing, item_condition: e.target.value })}>{['UNKNOWN', 'GOOD', 'FAIR', 'UNUSABLE'].map((m) => <option key={m}>{m}</option>)}</select></Field>
-            <Field label="Assessment outcome"><select value={editing.status ?? 'ASSESSED'} onChange={(e) => setEditing({ ...editing, status: e.target.value })}>{['ASSESSED', 'ACCEPTED', 'LISTED', 'RECYCLED', 'REJECTED'].map((m) => <option key={m}>{m}</option>)}</select></Field>
+            <Field label="Condition"><select value={editing.item_condition ?? 'UNKNOWN'} onChange={(e) => setEditing({ ...editing, item_condition: e.target.value })}>{['UNKNOWN', 'GOOD', 'FAIR', 'UNUSABLE'].map((m) => <option key={m} value={m}>{format(m)}</option>)}</select></Field>
+            <small className="full">For replacement points, use the customer’s booked inspection instead.</small>
+            </> : <>
+            <div className="full">{editing.product_desc} · {format(editing.item_condition || 'UNKNOWN')}</div>
+            <Field label="Assessment outcome"><select value={editing.status ?? 'ASSESSED'} onChange={(e) => setEditing({ ...editing, status: e.target.value })}>{['ASSESSED', 'ACCEPTED', 'LISTED', 'RECYCLED', 'REJECTED'].map((m) => <option key={m} value={m}>{{ASSESSED:'Save for later',ACCEPTED:'Keep in workshop',LISTED:'List for resale',RECYCLED:'Recycle',REJECTED:'Reject'}[m]}</option>)}</select></Field>
             {editing.status === 'LISTED' ? <>
               <Field label="Marketplace category"><select value={editing.category_id ?? ''} onChange={e => setEditing({ ...editing, category_id: e.target.value })}>
                 <option value="">{editing.listing_id ? 'Keep current category' : 'Choose category'}</option>
                 {categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
               </select></Field>
               <Field label="Condition shown to shoppers"><textarea maxLength={500} value={editing.public_notes ?? ''} onChange={e => setEditing({ ...editing, public_notes: e.target.value })} /></Field>
-            </> : <small className="full">Accepted keeps the item in the workshop. Choose LISTED to publish a Good or Fair part in Second-hand.</small>}
+
             <Field label="Resale price (RM)"><input type="number" min="0" step="0.01" value={editing.resale_price ?? ''} onChange={(e) => setEditing({ ...editing, resale_price: e.target.value === '' ? null : Number(e.target.value) })} /></Field>
+            </> : null}
+            {editing.status === 'RECYCLED' && <>
             <Field label="Material (for recycling records)"><input value={editing.material} onChange={(e) => setEditing({ ...editing, material: e.target.value })} /></Field>
             <Field label="Weight (kg, only for recycled items)"><input type="number" min="0" step="0.1" value={editing.weight_kg} onChange={(e) => setEditing({ ...editing, weight_kg: Number(e.target.value) })} /></Field>
+            </>}
+            {listingError && <small className="full" role="status">{listingError}</small>}
             <div className="full"><Field label="Private inspection notes"><textarea maxLength="1000" value={editing.inspection_notes ?? ''} onChange={(e) => setEditing({ ...editing, inspection_notes: e.target.value })} /></Field></div>
             <div className="full"><Field label="Customer (optional)"><select value={editing.customer_id ?? ''} onChange={(e) => setEditing({ ...editing, customer_id: e.target.value })}><option value="">Walk-in</option>{users.filter((u) => u.role_id === 3).map((u) => <option key={u.id} value={u.id}>{u.full_name}</option>)}</select></Field></div>
+            </>}
           </div>
         )}
       </Modal>

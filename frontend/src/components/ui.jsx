@@ -2,11 +2,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
-export function PageHeader({ title, subtitle, module, actions }) {
+// Small labels above page titles ("Module 3" and so on) were removed; the page title says enough.
+export function PageHeader({ title, subtitle, actions }) {
   return (
     <div className="page-header">
       <div>
-        {module && <span className="module-tag">{module}</span>}
         <h1>{title}</h1>
         {subtitle && <p className="muted">{subtitle}</p>}
       </div>

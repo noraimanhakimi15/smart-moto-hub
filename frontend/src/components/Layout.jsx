@@ -72,7 +72,7 @@ export function AdminLayout() {
       </header>
       <div className="menu-shade" onClick={() => setOpenOn(null)} />
       <aside className="sidebar">
-        <Logo>Smart Moto-Hub</Logo>
+        <Logo />
         <nav onClick={event => { if (event.target.closest('a')) { setOpenOn(null); setQuery(''); } }}>
           <input type="search" className="nav-search" placeholder="Find a page" aria-label="Find a page" value={query} onChange={e => setQuery(e.target.value)} />
           {!NAV.some(g => g.items.some(match)) && <button className="nav-fold" onClick={() => setQuery('')}>No matching pages · Clear search</button>}
@@ -124,7 +124,7 @@ export function StoreLayout() {
   return (
     <div className="store-shell">
       <header className="store-top">
-        <Logo>Parts &amp; workshop</Logo>
+        <Logo />
         <nav className="store-nav" aria-label="Shop and workshop">
           <Link to="/shop" className={tab(!usedParts)}>Shop</Link>
           <Link to="/shop?browse=used" className={tab(usedParts)}>Second-hand</Link>

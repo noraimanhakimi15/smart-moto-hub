@@ -64,7 +64,7 @@ export default function MyReturnsPage() {
   };
 
   return <>
-    <PageHeader module="Customer account" title="Returns & refunds" subtitle="Request help with an online order and follow the shop’s decision." />
+    <PageHeader title="Returns & refunds" subtitle="Request help with an online order and follow the shop’s decision." />
     <Card title="Eligible orders">
       {!eligible.length ? <p className="muted">Delivered or completed online orders can be submitted within 7 days.</p> : <Table
         columns={[

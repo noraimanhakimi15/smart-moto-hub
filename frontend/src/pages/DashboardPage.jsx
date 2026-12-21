@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import MonthlyTarget from './MonthlyTarget.jsx';
 import { Link } from 'react-router-dom';
 import { PageHeader, StatCard, Card, Table, Badge, DayBars } from '../components/ui.jsx';
@@ -16,6 +17,8 @@ export default function DashboardPage() {
   const [bookings] = useApi('/bookings', !isBoss);
   const [brief, , loadingBrief] = useApi('/owner/briefing', isBoss);
 
+  const [openedAt] = useState(Date.now);
+  const [reports, , loadingReports] = useApi('/reports', isBoss);
   const lowStock = products.filter((p) => p.is_active && p.stock_qty <= p.reorder_level);
   const operationalOrders = orders.filter((row) => row.order_type === 'ONLINE' && ['PAID', 'PROCESSING', 'READY_FOR_PICKUP', 'SHIPPED'].includes(row.status));
   const pendingBookings = bookings.filter((row) => row.status === 'PENDING');
@@ -27,11 +30,17 @@ export default function DashboardPage() {
   const recentOrders = [...(summary.recent_orders ?? [])].reverse().slice(0, 5);
 
   if (isBoss) {
+    const unresolved = reports.filter(r => r.status !== 'Resolved');
+    const overdue = unresolved.filter(r => openedAt - Date.parse(r.created_at.replace(' ', 'T') + 'Z') >= 48*3600000);
     if (loadingBrief) return <p>Loading the owner briefing…</p>;
     if (!brief.day) return <p role="alert">The owner briefing is unavailable.</p>;
     return <>
       <PageHeader title="Owner briefing" subtitle={`How the shop is doing today, ${dayLabel(brief.day)}`}
         actions={<Link to="/admin/sales-report" className="btn btn-ghost">Sales analysis</Link>} />
+      <Link className="action-strip" to="/admin/reports?open=1">
+        <strong>{loadingReports ? 'Checking reports…' : unresolved.length + ' unresolved customer reports'}</strong>
+        <span>{overdue.length ? overdue.length + ' open for 48+ hours · ' : ''}Review reports →</span>
+      </Link>
       <MonthlyTarget />
       <Card title="Daily sales" className="mb"><DayBars data={fortnight} format={rm} summary={<><strong>{rm(fortnightTotal)}</strong> in the last 14 days</>} /></Card>
       <div className="grid grid-3 mb">
@@ -55,9 +64,19 @@ export default function DashboardPage() {
   }
 
   if (isStaff) {
-    const workOrders = operationalOrders.filter((row) => row.status !== 'SHIPPED');
+    const workOrders = operationalOrders.filter(row => row.status !== 'SHIPPED')
+      .sort((a,b) => a.created_at.localeCompare(b.created_at));
+    const tasks = [
+      ...nextJobs.filter(j => j.scheduled_at.startsWith(today())).map(j => [j.scheduled_at.slice(11,16) + ' · Service BK-' + j.id,'bookings']),
+      pendingBookings.length && ['Review ' + pendingBookings.length + ' booking requests','bookings'],
+      ...workOrders.map(o => [o.status === 'READY_FOR_PICKUP' ? 'Hand over ORD-' + o.id + ' on arrival' : 'Pack ORD-' + o.id,'orders?order=' + o.id])
+    ].filter(Boolean);
     return <>
       <PageHeader title="Shop floor" subtitle={`Welcome, ${user?.full_name}. Here is what needs doing.`} actions={<Link to="/admin/pos" className="btn">New POS sale</Link>} />
+      <Card title="Up next" className="mb">
+        {tasks.length ? <ol className="work-next">{tasks.slice(0,4).map(([label,path]) => <li key={label}><Link to={'/admin/'+path}>{label} →</Link></li>)}</ol>
+          : <Link to="/admin/bookings">Queue clear. Check the next appointments →</Link>}
+      </Card>
       <div className="grid grid-4 mb">
         <StatCard to="/admin/orders" label="Orders to pack" value={operationalOrders.filter((row) => ['PAID', 'PROCESSING'].includes(row.status)).length} hint="paid online orders" tone="accent" />
         <StatCard to="/admin/orders" label="Pickups to hand over" value={operationalOrders.filter((row) => row.status === 'READY_FOR_PICKUP').length} hint="packed and awaiting collection" tone="blue" />

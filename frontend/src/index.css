@@ -555,3 +555,30 @@ tbody tr:hover { background: #fcfcfd; }
 .report-note {background:#f1f5f8;padding:16px;margin:14px 0;border-radius:10px;color:#233140}
 .report-text {white-space:pre-wrap;margin:10px 0}
 @media(max-width:760px){.report-grid {grid-template-columns:minmax(0,1fr)}}
+
+.small-slots {display:none}
+.nav-fold,.nav-search {width:100%;font:inherit}
+.sidebar .nav-search {padding:9px 10px;background:#23262c;color:white;border:1px solid #50555d;margin:8px 0}
+.sidebar .nav-search::placeholder {color:#ccd0d5}
+.sidebar .nav-fold {display:flex;align-items:center;justify-content:space-between;padding:10px 8px;color:#bfc5cf;background:transparent;border:0;text-align:left;font-size:13px;cursor:pointer}
+.sidebar .nav-fold:hover {color:white}
+.admin-main .guide-bar {background:none;justify-content:flex-end;padding:0;border:0}
+.action-strip,.work-next {display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between}
+.action-strip {padding:15px 18px;color:#532408;background:#fff3e8;border-left:4px solid #f65c00;margin-bottom:16px}
+.work-next {padding-left:20px;column-gap:32px;justify-content:flex-start}
+.work-next a {color:#a13b00;font-weight:600}
+.target-suggestion {margin-block:10px}
+@media(max-width:940px) {
+  .booking-layout .booking-week-actions,.booking-layout .booking-schedule-wrap {display:none}
+  .small-slots {display:grid;gap:12px}
+  .small-slots>div {display:grid;grid-template-columns:repeat(auto-fit,minmax(74px,1fr));gap:8px}
+  .small-slots button[aria-pressed=true] {background:#222831;color:white}
+  .small-slots button {min-height:44px}
+  .adaptive-table table,.adaptive-table tbody,.adaptive-table tr {display:block;min-width:0;width:100%}
+  .adaptive-table thead {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  .adaptive-table tbody tr {padding:8px;border-bottom:2px solid #dde1e6}
+  .adaptive-table tbody td {display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;white-space:normal;overflow-wrap:anywhere;padding:8px}
+  .adaptive-table td[data-label]:not([data-label=""])::before {content:attr(data-label);font-weight:600;color:#475565}
+  .report-filters label,.report-filters select,.report-filters input {min-width:0;max-width:100%}
+}
+@media print {.guide-bar,.nav-search {display:none}}

@@ -164,6 +164,8 @@ def reset_password():
     user.password_hash = generate_password_hash(password)
     state.token_digest = state.credential_digest = None
     state.session_version += 1
+    from .verification import mark_verified
+    mark_verified(user, "password reset")  # the reset link proves the address
     db.session.add(AuditLog(user_id=user.id, action="UPDATE", entity="users", entity_id=user.id, detail="Customer reset password by email"))
     db.session.commit()
     return jsonify(message="Your password has been reset. Log in with your new password.")

@@ -25,7 +25,8 @@ def compile_mysql_enum_for_sqlite(_element, _compiler, **_kw):
 class ApiWorkflowTests(unittest.TestCase):
     def setUp(self):
         # Never use a developer's live AI key in SQLite workflow tests.
-        offline = patch.dict("os.environ", {"GEMINI_API_KEY": ""})
+        # ...and never send real email from tests (a developer .env may hold SMTP keys).
+        offline = patch.dict("os.environ", {"GEMINI_API_KEY": "", "SMTP_HOST": ""})
         offline.start()
         self.addCleanup(offline.stop)
         self.app = create_app({
@@ -253,6 +254,114 @@ class ApiWorkflowTests(unittest.TestCase):
         self.assertEqual(login.status_code, 200, login.get_json())
         self.assertTrue(login.get_json().get("access_token"))
         self.assertEqual(AuditLog.query.filter_by(user_id=user_id, action="LOGIN").count(), 1)
+
+    def test_email_signup_must_be_confirmed_before_login(self):
+        from app.m1_users import verification
+        from app.models import CustomerEmailVerification
+        details = {"full_name": "Confirm Me", "email": "confirm.me@test.local", "password": "ConfirmPass123!"}
+        settings = ({}, 587, "starttls", "http://localhost:5173")
+        with patch.object(verification, "email_ready", return_value=settings), patch.object(verification.MAIL_POOL, "submit") as queued:
+            created = self.client.post("/api/users/register", json=details)
+            self.assertEqual(created.status_code, 201, created.get_json())
+            self.assertTrue(created.get_json()["verification_required"])
+            token = queued.call_args.args[2][-1]
+        verification.MAIL_CAPACITY.release()
+        blocked = self.client.post("/api/users/login", json=details)
+        self.assertEqual((blocked.status_code, blocked.get_json()["code"]), (403, "email_unverified"))
+        self.assertEqual(self.client.post("/api/users/verify-email", json={"token": "x" * 43}).status_code, 400)
+        self.assertEqual(self.client.post("/api/users/verify-email", json={"token": token}).status_code, 200)
+        self.assertEqual(self.client.post("/api/users/verify-email", json={"token": token}).status_code, 400)
+        self.assertEqual(CustomerEmailVerification.query.count(), 0)
+        self.assertEqual(self.client.post("/api/users/login", json=details).status_code, 200)
+
+    def test_expired_confirmation_link_and_resend(self):
+        from app.m1_users import verification
+        from app.models import CustomerEmailVerification
+        details = {"full_name": "Late Click", "email": "late.click@test.local", "password": "LateClick123!"}
+        settings = ({}, 587, "starttls", "http://localhost:5173")
+        with patch.object(verification, "email_ready", return_value=settings), patch.object(verification.MAIL_POOL, "submit") as queued:
+            user_id = self.client.post("/api/users/register", json=details).get_json()["id"]
+            token = queued.call_args.args[2][-1]
+            verification.MAIL_CAPACITY.release()
+            state = db.session.get(CustomerEmailVerification, user_id)
+            state.expires_at = state.requested_at = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=2)
+            db.session.commit()
+            self.assertEqual(self.client.post("/api/users/verify-email", json={"token": token}).status_code, 400)
+            again = self.client.post("/api/users/resend-verification", json={"email": details["email"]})
+            self.assertEqual(again.status_code, 200)
+            self.assertEqual(queued.call_count, 2)
+            new_token = queued.call_args.args[2][-1]
+            verification.MAIL_CAPACITY.release()
+            # a second request straight away is ignored, and unknown emails get the same reply
+            self.client.post("/api/users/resend-verification", json={"email": details["email"]})
+            self.assertEqual(self.client.post("/api/users/resend-verification", json={"email": "nobody@test.local"}).status_code, 200)
+            self.assertEqual(queued.call_count, 2)
+        self.assertEqual(self.client.post("/api/users/verify-email", json={"token": new_token}).status_code, 200)
+        self.assertEqual(self.client.post("/api/users/login", json=details).status_code, 200)
+
+    def test_staff_performance_counts_online_work_without_double_revenue(self):
+        from app.models import SalesOrder
+        db.session.add_all([
+            SalesOrder(id=50, customer_id=3, order_type="ONLINE", status="PAID", delivery_method="PICKUP", total_amount=100),
+            SalesOrder(id=51, staff_id=2, order_type="POS", status="COMPLETED", payment_method="CASH", total_amount=40),
+        ])
+        db.session.commit()
+        staff = self.headers(2, "staff")
+        for status in ("READY_FOR_PICKUP", "COMPLETED"):
+            self.assertEqual(self.client.put("/api/orders/50", headers=staff, json={"status": status}).status_code, 200)
+        report = self.client.get("/api/sales-report/staff-performance", headers=self.headers(1, "manager")).get_json()
+        worker = next(row for row in report["staff"] if row["id"] == 2)
+        self.assertEqual((worker["counter_sales"], worker["counter_revenue"]), (1, 40.0))
+        self.assertEqual((worker["packed"], worker["pickups"], worker["shipped"]), (1, 1, 0))
+        self.assertEqual(report["online"], {"orders": 1, "revenue": 100.0})
+        own = self.client.get("/api/sales-report/staff-performance", headers=staff).get_json()
+        self.assertEqual([row["id"] for row in own["staff"]], [2])
+        self.assertIsNone(own["online"])
+        self.assertEqual(self.client.get("/api/sales-report/staff-performance", headers=self.headers(3, "customer")).status_code, 403)
+        self.assertEqual(self.client.get("/api/sales-report/staff-performance?date_from=2026-02-01&date_to=2026-01-01", headers=staff).status_code, 400)
+
+    def test_report_credits_actual_handover_and_ignores_inspection_edits(self):
+        db.session.add(User(id=5, role_id=2, full_name="Other", email="other@test.local", password_hash="unused"))
+        db.session.add(SalesOrder(id=52, customer_id=3, order_type="ONLINE", status="COMPLETED",
+                                  delivery_method="PICKUP", total_amount=80))
+        db.session.flush()
+        for actor, state in [(2,"READY_FOR_PICKUP"), (5,"COMPLETED")]:
+            db.session.add(AuditLog(user_id=actor, entity="orders", entity_id=52, action="UPDATE",
+                                    detail="Order status changed to " + state))
+        db.session.add(AuditLog(user_id=5, entity="trade_ins", entity_id=1, action="UPDATE", detail="Edited price"))
+        db.session.commit()
+        path = "/api/sales-report/staff-performance?staff_id=5"
+        boss = self.client.get(path, headers=self.headers(4, "boss")).get_json()
+        row, = boss["staff"]
+        self.assertEqual((row["pickups"],row["packed"],row["trade_ins"],row["counter_revenue"]), (1,0,0,0))
+        self.assertEqual(boss["online"]["revenue"],80)
+        own, = self.client.get(path, headers=self.headers(2,"staff")).get_json()["staff"]
+        self.assertEqual((own["id"],own["packed"],own["pickups"]), (2,1,0))
+
+    def test_customer_can_delete_own_account_but_orders_stay(self):
+        from app.models import CustomerAddress, SalesOrder
+        db.session.add_all([
+            SalesOrder(id=60, customer_id=3, order_type="ONLINE", status="SHIPPED", delivery_method="COURIER", shipping_address="12 Jalan Test, Melaka", shipping_phone="0123456789", total_amount=30),
+            CustomerAddress(user_id=3, label="Home", recipient_name="Test Customer", phone="0123456789", address_line="12 Jalan Test", city="Melaka", state="Melaka", postcode="75000"),
+        ])
+        db.session.commit()
+        me = self.headers(3, "customer")
+        self.assertEqual(self.client.post("/api/users/me/delete", headers=me, json={"confirm_email": "wrong@test.local"}).status_code, 400)
+        busy = self.client.post("/api/users/me/delete", headers=me, json={"confirm_email": "customer@test.local"})
+        self.assertEqual(busy.status_code, 409)
+        self.assertIn("being prepared or delivered", busy.get_json()["error"])
+        db.session.get(SalesOrder, 60).status = "COMPLETED"
+        db.session.commit()
+        self.assertEqual(self.client.post("/api/users/me/delete", headers=self.headers(2, "staff"), json={"confirm_email": "staff@test.local"}).status_code, 403)
+        done = self.client.post("/api/users/me/delete", headers=me, json={"confirm_email": " Customer@test.local "})
+        self.assertEqual(done.status_code, 200, done.get_json())
+        db.session.expire_all()
+        user, order = db.session.get(User, 3), db.session.get(SalesOrder, 60)
+        self.assertEqual((user.full_name, user.email, user.is_active), ("Deleted customer", "deleted-3@deleted.invalid", False))
+        self.assertEqual((order.customer_id, order.total_amount, order.shipping_address), (3, 30, None))
+        self.assertEqual(CustomerAddress.query.filter_by(user_id=3).count(), 0)
+        self.assertEqual(self.client.get("/api/users/me", headers=me).status_code, 401)
+        self.assertEqual(self.client.post("/api/users/login", json={"email": "customer@test.local", "password": "CustomerPassword123!"}).status_code, 401)
 
     def test_customer_catalogue_and_session_permissions(self):
         public = self.client.get("/api/products").get_json()[0]

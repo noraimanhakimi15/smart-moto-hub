@@ -345,6 +345,15 @@ class CustomerPasswordReset(db.Model):
     expires_at = db.Column(db.DateTime, nullable=False)
     session_version = db.Column(db.Integer, nullable=False, default=0)
 
+class CustomerEmailVerification(db.Model):
+    """Present only for customers who signed up with email and still have to confirm it."""
+    __tablename__ = "customer_email_verifications"
+    user_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, autoincrement=False)
+    token_digest = db.Column(db.String(64), unique=True, nullable=False)
+    requested_at = db.Column(db.DateTime, nullable=False)
+    expires_at = db.Column(db.DateTime, nullable=False)
+
+
 class OAuthIdentity(db.Model):
     __tablename__ = "oauth_identities"
     id = db.Column(db.Integer, primary_key=True)

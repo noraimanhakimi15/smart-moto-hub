@@ -28,7 +28,7 @@ export default function PasswordRecoveryPage({ reset = false }) {
     finally { setBusy(false); }
   }
   return <main className="recovery-page"><form className="login-form" onSubmit={submit}>
-    <Logo>Smart Moto-Hub</Logo>
+    <Logo />
     <h1>{reset ? 'Choose a new password' : 'Forgot your password?'}</h1>
     {message ? <p role="status">{message}</p> : reset && !token ? <p role="alert">Open the complete link in your recovery email.</p> : <>
       {reset ? <>

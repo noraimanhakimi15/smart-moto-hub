@@ -21,7 +21,7 @@ export default function MyBookingsPage() {
     <header className="page-header"><div><span className="module-tag">Customer account</span><h1>My bookings</h1><p className="muted">Track your booking requests and confirmed service times.</p></div><Link className="btn" to="/shop/book">Book a service</Link></header>
     <ReplacementDesk />
     <Card title="Booking history">
-      {loading ? <p className="muted">Loading your bookings…</p> : <Table empty="You haven’t made a booking yet." columns={[
+      {loading ? <p className="muted">Loading your bookings…</p> : <Table empty={<Link to="/shop/book">No bookings yet. Choose a service time →</Link>} columns={[
         { key: 'id', label: 'Reference', render: (row) => <span className="mono">BK-{row.id}</span> },
         { key: 'requested_at', label: 'Preferred time', render: (row) => formatDate(row.requested_at) },
         { key: 'scheduled_at', label: 'Confirmed time', render: (row) => row.scheduled_at ? <strong>{formatDate(row.scheduled_at)}</strong> : <span className="muted">{row.status === 'PENDING' ? 'Awaiting staff' : '—'}</span> },

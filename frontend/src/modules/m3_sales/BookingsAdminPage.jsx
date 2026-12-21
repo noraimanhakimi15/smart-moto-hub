@@ -66,7 +66,7 @@ export default function BookingsAdminPage() {
   };
 
   return <>
-    <PageHeader module="Module 3" title="Service bookings" subtitle="Review requests and manage your appointment timetable" />
+    <PageHeader title="Service bookings" subtitle="Review requests and manage your appointment timetable" />
     <section className="card mb">
       <div className="card-head"><div><h2>{user.role_id === ROLE.STAFF ? 'My service timetable' : 'Workshop timetable'}</h2><p className="muted">Confirmed appointments are assigned to the staff member who accepts them.</p></div><div className="booking-week-actions"><button className="btn btn-ghost btn-sm" disabled={weekOffset === 0} onClick={() => setWeekOffset((offset) => Math.max(0, offset - 1))}>Previous week</button>
         <label>Choose another week <input type="date" min={dateKey(today)} value={dateKey(dates[0])}
