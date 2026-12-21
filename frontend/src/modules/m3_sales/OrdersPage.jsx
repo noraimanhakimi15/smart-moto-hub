@@ -56,9 +56,9 @@ export default function OrdersPage({ posReview = false }) {
 
   return (
     <>
-      <PageHeader title={posReview ? 'POS oversight' : 'Orders'}
+      <PageHeader title={posReview ? 'Counter Sales' : 'Orders'}
         subtitle={posReview ? 'Compare cashier sales, inspect receipts and review corrections.' : 'Customer orders and fulfilment'}
-        actions={!posReview && <Link to="/admin/pos" className="btn">{user.role_id === ROLE.MANAGER ? 'POS oversight' : 'New POS sale'}</Link>} />
+        actions={!posReview && <Link to="/admin/pos" className="btn">{user.role_id === ROLE.MANAGER ? 'Counter Sales' : 'New POS sale'}</Link>} />
       <div className="toolbar report-filters">
         {posReview ? <>
           <label>Cashier<select value={cashier} onChange={e => setCashier(e.target.value)}><option value="">All cashiers</option>

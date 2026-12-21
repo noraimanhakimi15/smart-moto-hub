@@ -50,7 +50,7 @@ export function Card({ title, children, actions, className = '' }) {
 // columns: [{ key, label, render?: (row) => node, align? }]
 export function Table({ columns, rows, empty = 'No records.' }) {
   return (
-    <div className="table-wrap">
+    <div className="table-wrap adaptive-table">
       <table>
         <thead>
           <tr>{columns.map((c) => <th key={c.key} style={{ textAlign: c.align ?? 'left' }}>{c.label}</th>)}</tr>
@@ -59,7 +59,7 @@ export function Table({ columns, rows, empty = 'No records.' }) {
           {rows.length === 0 && <tr><td colSpan={columns.length} className="muted center">{empty}</td></tr>}
           {rows.map((r, i) => (
             <tr key={r.id ?? i}>
-              {columns.map((c) => <td key={c.key} style={{ textAlign: c.align ?? 'left' }}>{c.render ? c.render(r) : r[c.key]}</td>)}
+              {columns.map((c) => <td data-label={typeof c.label === 'string' ? c.label : ''} key={c.key} style={{ textAlign: c.align ?? 'left' }}>{c.render ? c.render(r) : r[c.key]}</td>)}
             </tr>
           ))}
         </tbody>

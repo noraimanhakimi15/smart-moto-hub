@@ -70,7 +70,7 @@ export default function ReportsPage({ boss = false }) {
           <select aria-label="Filter reports" value={filter} onChange={e => { setFilter(e.target.value); setParams({}); }}>
             <option value="">All statuses</option>{states.map(s => <option key={s}>{s}</option>)}
           </select>
-          {loading ? <p>Loading…</p> : !visible.length && <p>No matching reports.</p>}
+          {loading ? <p>Loading…</p> : !visible.length && <p>{filter ? <button className="link-btn" onClick={() => { setFilter(''); setParams({}); }}>No matches. Show all reports</button> : boss ? 'All caught up. New reports will appear here.' : 'Your first report and the shop’s replies will appear here.'}</p>}
           {visible.map(r => <button className="report-row" key={r.id} aria-pressed={report?.id === r.id} disabled={busy} onClick={() => setParams({id:r.id})}>
             <small>#{r.id} · {r.status}</small><strong>{r.subject}</strong>{boss && r.customer_name}
           </button>)}

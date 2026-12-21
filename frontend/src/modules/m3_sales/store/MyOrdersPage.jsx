@@ -89,7 +89,7 @@ export default function MyOrdersPage() {
       </div>
       {pending && <ResumePayment key={pending.id} order={pending} close={() => setPayId(null)} paid={paid} />}
       <Table
-        empty={loading ? "Loading orders…" : "No orders yet."}
+        empty={loading ? "Loading orders…" : <Link to="/shop">No orders yet. Browse parts →</Link>}
         columns={[
           { key: 'id', label: 'Order', render: (r) => (
             <div className="order-reference">

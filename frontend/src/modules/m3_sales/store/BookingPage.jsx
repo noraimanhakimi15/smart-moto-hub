@@ -58,7 +58,9 @@ function BookingForm({ params, user }) {
     date.setUTCDate(today.getUTCDate() + (weekOffset * 7) + index);
     return date;
   }), [today, weekOffset]);
+  const [mobileDate, setMobileDate] = useState(today);
   function jumpDate(date) {
+    setMobileDate(date);
     const offset = Math.floor((date.getTime() - today.getTime()) / 604800000);
     setWeekOffset(Math.max(0, Math.min(12, offset)));
     setSelected('');
@@ -82,6 +84,7 @@ function BookingForm({ params, user }) {
   };
   const chooseSlot = (date, hour) => {
     if (date.getUTCDay() === 0 || slotIsPast(date, hour)) return;
+    setMobileDate(date);
     setSelected(slotKey(date, hour));
     setError('');
   };
@@ -126,6 +129,15 @@ function BookingForm({ params, user }) {
             max={localDateKey(new Date(today.getTime() + 90 * 86400000))} value={localDateKey(dates[0])}
             onChange={e => { if (e.target.value && e.target.validity.valid) jumpDate(new Date(e.target.value)); }} /></label>
           <button type="button" className="btn btn-ghost btn-sm" disabled={weekOffset >= 12} onClick={() => jumpMonth(1)}>Next month</button></div></div>
+        <div className="small-slots">
+          <label>Appointment date<input type="date" min={localDateKey(today)} max={localDateKey(new Date(today.getTime()+90*86400000))}
+            value={localDateKey(mobileDate)} onChange={e => { if (e.target.value && e.target.validity.valid) jumpDate(new Date(e.target.value)); }} /></label>
+          <strong>{formatDay(mobileDate)}</strong>
+          {!mobileDate.getUTCDay() ? <p>Closed on Sundays. Choose another day.</p>
+            : HOURS.every(h => slotIsPast(mobileDate,h)) ? <p>No times left today. Choose a later date.</p>
+            : <div>{HOURS.map(h => <button type="button" key={h} className="btn btn-ghost" disabled={slotIsPast(mobileDate,h)}
+              aria-pressed={selected === slotKey(mobileDate,h)} onClick={() => chooseSlot(mobileDate,h)}>{pad(h)}:00</button>)}</div>}
+        </div>
         <div className="table-wrap booking-schedule-wrap"><table className="booking-schedule"><thead><tr><th scope="col">Time</th>{dates.map((date) => <th scope="col" key={localDateKey(date)} className={date.getUTCDay() === 0 ? 'booking-closed' : ''}>{formatDay(date)}{date.getUTCDay() === 0 && <small>Closed</small>}</th>)}</tr></thead><tbody>{HOURS.map((hour) => <tr key={hour}><th scope="row">{`${pad(hour)}:00`}</th>{dates.map((date) => {
           const key = slotKey(date, hour);
           const closed = date.getUTCDay() === 0;

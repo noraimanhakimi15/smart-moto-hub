@@ -38,7 +38,7 @@ const NAV = [
   ] },
   { group: 'M3 · Sales', items: [
     { to: '/admin/pos', icon: 'pos', label: 'Point of sale', roles: [ROLE.STAFF] },
-    { to: '/admin/pos', icon: 'pos', label: 'POS oversight', roles: [ROLE.MANAGER] },
+    { to: '/admin/pos', icon: 'pos', label: 'Counter Sales', roles: [ROLE.MANAGER] },
     { to: '/admin/orders', icon: 'orders', label: 'Orders', roles: [ROLE.MANAGER, ROLE.STAFF] },
       { to: '/admin/returns', icon: 'returns', label: 'Returns & refunds', roles: [ROLE.MANAGER, ROLE.STAFF] },
       { to: '/admin/bookings', icon: 'bookings', label: 'Service bookings', roles: [ROLE.MANAGER, ROLE.STAFF] },
@@ -49,7 +49,7 @@ const NAV = [
   { group: 'M4 · Parts Consultation', items: [{ to: '/admin/consultation', icon: 'chat', label: 'Consultation Admin', roles: [ROLE.MANAGER] }] },
   { group: 'M5 · Green & Finance', items: [
     { to: '/admin/green', icon: 'green', label: 'Green Analytics', roles: [ROLE.MANAGER, ROLE.BOSS] },
-    { to: '/admin/batching', icon: 'batch', label: 'Supplier Batching', roles: [ROLE.MANAGER] },
+    { to: '/admin/batching', icon: 'batch', label: 'Restock Orders', roles: [ROLE.MANAGER] },
     { to: '/admin/trade-ins', icon: 'inspect', label: 'Inspection desk', roles: [ROLE.STAFF] },
     { to: '/admin/trade-ins', icon: 'inspect', label: 'Trade-in review', roles: [ROLE.MANAGER] },
   ] },
@@ -60,6 +60,9 @@ export function AdminLayout() {
   const nav = useNavigate();
   const { pathname } = useLocation();
   const [openOn, setOpenOn] = useState(null); // phone menu: remembers the page it was opened on, so it closes after navigating
+  const [query, setQuery] = useState('');
+  const [folded, setFolded] = useState({});
+  const match = i => i.roles.includes(user.role_id) && i.label.toLowerCase().includes(query.trim().toLowerCase());
   const menuOpen = openOn === pathname;
   return (
     <div className={`admin-shell ${menuOpen ? 'menu-open' : ''}`}>
@@ -70,10 +73,13 @@ export function AdminLayout() {
       <div className="menu-shade" onClick={() => setOpenOn(null)} />
       <aside className="sidebar">
         <Logo>Smart Moto-Hub</Logo>
-        <nav onClick={event => { if (event.target.closest('a')) setOpenOn(null); }}>
+        <nav onClick={event => { if (event.target.closest('a')) { setOpenOn(null); setQuery(''); } }}>
+          <input type="search" className="nav-search" placeholder="Find a page" aria-label="Find a page" value={query} onChange={e => setQuery(e.target.value)} />
+          {!NAV.some(g => g.items.some(match)) && <button className="nav-fold" onClick={() => setQuery('')}>No matching pages · Clear search</button>}
           {NAV.map((g) => {
-            const items = g.items.filter((i) => i.roles.includes(user.role_id));
+            const items = g.items.filter(match);
             if (!items.length) return null;
+            const expanded = !!query || !folded[g.group];
             const groupLabels = {
               Overview: 'Workspace',
               'M1 · Users': user.role_id === ROLE.BOSS ? 'Governance' : 'People & governance',
@@ -84,8 +90,9 @@ export function AdminLayout() {
             };
             return (
               <div key={g.group} className="nav-group">
-                <span className="nav-group-label">{groupLabels[g.group] ?? g.group}</span>
-                {items.map((i) => i.to === '/admin/inbox'
+                <button className="nav-fold" disabled={!!query} aria-expanded={expanded}
+                  onClick={() => setFolded({...folded, [g.group]: expanded})}>{groupLabels[g.group] ?? g.group}<span aria-hidden="true">{expanded ? '−' : '+'}</span></button>
+                {expanded && items.map((i) => i.to === '/admin/inbox'
                   ? <InboxNavLink key={i.to} to={i.to} icon="inbox" />
                   : <NavLink key={i.to} to={i.to} end={i.end} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}><Icon name={i.icon} />{i.label}</NavLink>)}
               </div>
@@ -100,7 +107,7 @@ export function AdminLayout() {
           <button className="logout-btn" title="Log out" aria-label="Log out" onClick={() => { logout(); nav('/login'); }}><Icon name="logout" /></button>
         </div>
       </aside>
-      <main className="admin-main"><Outlet /></main>
+      <main className="admin-main"><ShopGuide key={user.id} user={user} home={pathname === '/admin'} role={user.role_id === ROLE.STAFF ? 'Staff' : user.role_id === ROLE.BOSS ? 'Boss' : 'Manager'} /><Outlet /></main>
       <DialogHost />
     </div>
   );
@@ -126,6 +133,8 @@ export function StoreLayout() {
         </nav>
         <nav className="store-nav personal-nav" aria-label="Personal account">
           {user?.role_id === ROLE.CUSTOMER && <>
+            <NavLink to="/shop/orders">My Orders</NavLink>
+            <NavLink to="/shop/bookings">My Bookings</NavLink>
             <InboxNavLink to="/shop/inbox" label="Notifications" className="store-inbox-link" />
             <NavLink to="/shop/account">My account</NavLink>
           </>}
