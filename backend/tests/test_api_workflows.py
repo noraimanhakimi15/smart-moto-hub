@@ -834,6 +834,12 @@ class ApiWorkflowTests(unittest.TestCase):
             self.assertEqual(self.client.post(login,json=data).status_code,200)
             self.assertIn("/#/auth/callback?",self.client.get(path).location)
 
+    def test_google_waits_for_own_callback_listener(self):
+        with patch.dict(self.app.config, LOCAL_GOOGLE_CALLBACK_PENDING=True):
+            response = self.client.get("/api/auth/google")
+            self.assertIn("oauth_error=callback_busy", response.location)
+            self.assertNotIn("accounts.google.com", response.location)
+
     def test_google_handles_provider_outage(self):
         from app.m1_users import oauth
         from requests.exceptions import ConnectionError

@@ -375,6 +375,8 @@ def auth_providers():
 @bp.get("/auth/<provider>")
 def oauth_start(provider):
     session.pop("google_link", None)
+    if provider == "google" and current_app.config.get("LOCAL_GOOGLE_CALLBACK_PENDING"):
+        return redirect(f"{current_app.config['FRONTEND_URL']}/#/login?oauth_error=callback_busy")
     client = oauth.create_client("google") if provider == "google" else None
     if client is None:
         return jsonify(error="This sign-in provider is not configured."), 503
