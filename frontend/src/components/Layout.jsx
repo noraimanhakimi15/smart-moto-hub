@@ -69,7 +69,7 @@ export function AdminLayout() {
       </header>
       <div className="menu-shade" onClick={() => setOpenOn(null)} />
       <aside className="sidebar">
-        <Logo>Smart Moto-Hub</Logo>
+        <Logo />
         <nav onClick={event => { if (event.target.closest('a')) setOpenOn(null); }}>
           {NAV.map((g) => {
             const items = g.items.filter((i) => i.roles.includes(user.role_id));
@@ -117,7 +117,7 @@ export function StoreLayout() {
   return (
     <div className="store-shell">
       <header className="store-top">
-        <Logo>Parts &amp; workshop</Logo>
+        <Logo />
         <nav className="store-nav" aria-label="Shop and workshop">
           <Link to="/shop" className={tab(!usedParts)}>Shop</Link>
           <Link to="/shop?browse=used" className={tab(usedParts)}>Second-hand</Link>

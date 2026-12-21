@@ -970,3 +970,4 @@ def inspect_replacement(booking_id):
     record_audit("UPDATE", "replacement_inspections", b.id, f"{outcome}: {points} points")
     db.session.commit()
     return jsonify(to_dict(row))
+from . import staff_performance  # noqa: E402,F401  staff work report routes

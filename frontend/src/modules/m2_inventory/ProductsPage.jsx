@@ -103,7 +103,7 @@ export default function ProductsPage() {
 
   return (
     <>
-      <PageHeader module="Module 2" title="Products" subtitle={canManageCatalog ? 'Maintain parts, pricing, stock levels and motorcycle fitment' : 'Shop-floor catalogue · view prices, availability and motorcycle fitment'}
+      <PageHeader title="Products" subtitle={canManageCatalog ? 'Maintain parts, pricing, stock levels and motorcycle fitment' : 'Shop-floor catalogue · view prices, availability and motorcycle fitment'}
         actions={canManageCatalog && <><button className="btn btn-ghost" onClick={() => setShowCategories(true)}>Categories</button><button className="btn" onClick={() => open(null)}>Add part</button></>} />
       <div className="grid grid-4 mb">
         <StatCard label="Active SKUs" value={products.filter((p) => p.is_active).length} />

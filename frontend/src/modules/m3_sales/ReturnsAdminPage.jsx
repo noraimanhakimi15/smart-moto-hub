@@ -38,7 +38,7 @@ export default function ReturnsAdminPage() {
   };
 
   return <>
-    <PageHeader module="Module 3" title="Returns & refunds" subtitle="Review customer requests and record demo resolutions." />
+    <PageHeader title="Returns & refunds" subtitle="Review customer requests and record demo resolutions." />
     {error && <p className="booking-error" role="alert">{error}</p>}
     <div className="toolbar"><select aria-label="Filter return requests" value={filter} onChange={(event) => setFilter(event.target.value)}><option value="">All statuses</option>{['REQUESTED', 'APPROVED', 'REJECTED', 'REFUNDED'].map((status) => <option key={status}>{status}</option>)}</select></div>
     <Table empty="No return requests." columns={[

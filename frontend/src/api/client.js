@@ -14,6 +14,8 @@ let mockChatHistory = [];
 let mockNotifications = [];
 let mockReturns = [];
 
+const FORM_PAGES = new Set(['/users/login', '/users/register', '/users/verify-email', '/users/resend-verification', '/users/forgot-password', '/users/reset-password']);
+
 async function request(method, path, body) {
   const token = sessionStorage.getItem('smh_token');
   let res;
@@ -39,7 +41,10 @@ async function request(method, path, body) {
       payload.error = 'Your session ended. Please log in again.';
     }
     const error = new Error(payload.error ?? `${method} ${path} failed: ${res.status}`);
-    window.dispatchEvent(new CustomEvent('smh-api-error', { detail: error.message }));
+    error.status = res.status;
+    error.code = payload.code;
+    // Sign-in pages show their own message under the form; a second red banner only repeats it.
+    if (!(res.status < 500 && FORM_PAGES.has(path))) window.dispatchEvent(new CustomEvent('smh-api-error', { detail: error.message }));
     throw error;
   }
   return payload;

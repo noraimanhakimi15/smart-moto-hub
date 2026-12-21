@@ -3,6 +3,7 @@ import { PageHeader, StatCard, Card, BarList, Table, DayBars } from '../../compo
 import { rm, shopDay, dayLabel } from '../../hooks/useApi.js';
 import { api } from '../../api/client.js';
 import { ROLE, useAuth } from '../../context/auth.js';
+import StaffPerformance from './StaffPerformance.jsx';
 
 const INCLUDED = new Set(['PAID', 'PROCESSING', 'READY_FOR_PICKUP', 'SHIPPED', 'DELIVERED', 'COMPLETED']);
 
@@ -12,6 +13,7 @@ export default function SalesReportPage() {
   const [filters, updateFilters] = useState({ period: 'daily', date_from: '', date_to: '', channel: '', status: '', staff_id: '' });
   const [data, setData] = useState({ orders: [], items: [], products: [], staff: [] });
   const [error, setError] = useState('');
+  const [tab, setTab] = useState('sales');
   const [loading, setLoading] = useState(true);
   const setFilters = next => {
     setLoading(true);
@@ -43,9 +45,21 @@ export default function SalesReportPage() {
     const soldLines = lines.filter((item) => item.product_id === id);
     return { id, name: productMap.get(id) ?? `Product ${id}`, sold: soldLines.reduce((s, i) => s + i.quantity, 0), rev: soldLines.reduce((s, i) => s + i.quantity * Number(i.unit_price), 0) };
   }).sort((a, b) => b.rev - a.rev);
+  // Counter (POS) sales belong to the staff member who rang them up. Online sales are never split between staff.
+  const staffName = new Map(data.staff.map(s => [s.id, s.full_name]));
+  const counter = Object.values(valid.filter(o => o.order_type === 'POS').reduce((map, o) => {
+    const row = map[o.staff_id] ??= { id: o.staff_id ?? 0, name: staffName.get(o.staff_id) ?? 'Former staff', orders: 0, revenue: 0 };
+    row.orders += 1; row.revenue += Number(o.total_amount); return map;
+  }, {})).sort((a, b) => b.revenue - a.revenue);
+  const online = byChannel[1].value;
 
   return <>
-    <PageHeader module="Module 3" title={isStaff ? 'My Sales Performance' : 'Sales Performance'} subtitle={isStaff ? 'Your own counter sales' : 'Revenue after refunds, profit and best sellers'} actions={<button className="btn btn-ghost" onClick={() => window.print()}>Export / Print</button>} />
+    <PageHeader title={isStaff ? 'My performance' : 'Sales & staff performance'} subtitle={tab === 'sales' ? (isStaff ? 'Your own counter sales' : 'Revenue after refunds, profit and best sellers') : (isStaff ? 'Your counter sales, online orders, pickups, services and trade-ins' : 'What each person did: counter sales, online orders, pickups, services and trade-ins')} actions={<button className="btn btn-ghost" onClick={() => window.print()}>Export / Print</button>} />
+    <div className="tabs">
+      <button aria-pressed={tab === 'sales'} onClick={() => setTab('sales')}>Sales performance</button>
+      <button aria-pressed={tab === 'staff'} onClick={() => setTab('staff')}>Staff performance</button>
+    </div>
+    {tab === 'staff' ? <StaffPerformance isStaff={isStaff} /> : <>
     <div className="toolbar report-filters">
       <label>Period<select value={filters.period} onChange={(e) => setFilters({ ...filters, period: e.target.value })}><option value="daily">Daily</option><option value="monthly">Monthly</option></select></label>
       <label>From<input type="date" value={filters.date_from} onChange={(e) => setFilters({ ...filters, date_from: e.target.value })} /></label>
@@ -59,7 +73,12 @@ export default function SalesReportPage() {
     {!loading && !error && <>
     <div className="grid grid-4 mb"><StatCard label="Net sales" value={rm(revenue)} tone="accent" /><StatCard label="Cost of goods" value={rm(cost)} /><StatCard label="Gross profit" value={rm(profit)} tone="green" /><StatCard label="Margin" value={`${revenue ? ((profit / revenue) * 100).toFixed(1) : 0}%`} hint={`${valid.length} paid / active orders`} tone="blue" /></div>
     <div className="grid grid-2 mb"><Card title={filters.period === 'daily' ? 'Revenue by day' : 'Revenue by month'}>{byPeriod.length ? <DayBars data={byPeriod} format={rm} summary={<><strong>{rm(revenue)}</strong> across {byPeriod.length} {filters.period === 'daily' ? 'trading day' : 'month'}{byPeriod.length === 1 ? '' : 's'}</>} /> : <p className="muted">No sales match these filters.</p>}</Card><div className="grid"><Card title="By channel"><BarList data={byChannel} format={rm} tone="blue" /></Card><Card title="By payment method"><BarList data={byPay} format={rm} tone="green" /></Card></div></div>
+    {!isStaff && <div className="grid grid-2 mb">
+      <Card title="Counter sales by staff member"><Table columns={[{ key: 'name', label: 'Staff' }, { key: 'orders', label: 'Sales', align: 'right' }, { key: 'revenue', label: 'Revenue', align: 'right', render: r => rm(r.revenue) }]} rows={counter} empty="No counter sales match these filters." /></Card>
+      <Card title="Online sales"><p className="stat-big">{rm(online)}</p><p className="muted">{valid.filter(o => o.order_type === 'ONLINE').length} online orders. Online revenue is not credited to any staff member. The staff who packed, shipped or handed them over are shown under Staff performance.</p></Card>
+    </div>}
     <Card title="Top-selling parts before discounts and returns"><Table columns={[{ key: 'name', label: 'Part' }, { key: 'sold', label: 'Units sold', align: 'right' }, { key: 'rev', label: 'Revenue', align: 'right', render: (r) => rm(r.rev) }]} rows={top.slice(0, 15)} empty="No sales match these filters." /></Card>
+    </>}
     </>}
   </>;
 }

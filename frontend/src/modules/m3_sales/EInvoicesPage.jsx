@@ -7,7 +7,7 @@ export default function ReceiptsPage() {
   const [invoices] = useApi('/e-invoices');
   const paid = orders.filter(row => !['PENDING', 'CANCELLED'].includes(row.status));
   return <>
-    <PageHeader module="Module 3" title="Payment receipts" subtitle="Receipts for every paid sale, and e-invoices where the buyer asked for one" />
+    <PageHeader title="Payment receipts" subtitle="Receipts for every paid sale, and e-invoices where the buyer asked for one" />
     <Table rows={paid.slice().reverse()} empty="No paid sales yet." columns={[
       { key: 'id', label: 'Order', render: row => `ORD-${row.id}` },
       { key: 'created_at', label: 'Order date', render: row => <span className="muted nowrap">{when(row.created_at)}</span> }, { key: 'payment_method', label: 'Payment' },

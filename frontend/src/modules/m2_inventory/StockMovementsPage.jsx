@@ -36,7 +36,7 @@ export default function StockMovementsPage() {
 
   return (
     <>
-      <PageHeader module="Module 2" title="Stock Movements" subtitle="Every stock-in, stock-out and stock count, newest first"
+      <PageHeader title="Stock Movements" subtitle="Every stock-in, stock-out and stock count, newest first"
         actions={<button className="btn" onClick={() => setForm({ product_id: products[0]?.id, movement_type: 'IN', quantity: 1, reference: '', note: '' })}>Record movement</button>} />
       <Table
         columns={[

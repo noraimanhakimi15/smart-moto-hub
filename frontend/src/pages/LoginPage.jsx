@@ -34,6 +34,10 @@ export default function LoginPage() {
   const callbackError = new URLSearchParams(window.location.hash.split('?')[1]).get('oauth_error');
   const [error, setError] = useState(callbackError === 'callback_busy' ? 'Another local server is using the Google sign-in port. Stop the older backend, then retry Continue with Google. You can still log in with email.' : callbackError === 'account_exists' ? 'This email already has an account. Sign in with your password.' : callbackError === 'unavailable' ? 'Google is temporarily unavailable. Use email or try again later.' : callbackError ? 'Google sign-in was cancelled or could not finish. Try again or use email.' : '');
   const [googleAvailable, setGoogleAvailable] = useState(false);
+  // Set after sign-up (or a blocked login) while the email is still unconfirmed.
+  const [confirmFor, setConfirmFor] = useState('');
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  const [note, setNote] = useState('');
   useEffect(() => {
     if (!USE_MOCK) api.get('/auth/providers').then(data => setGoogleAvailable(data.providers.some(p => p.id === 'google'))).catch(() => setGoogleAvailable(false));
   }, []);
@@ -48,9 +52,16 @@ export default function LoginPage() {
     else setError('Google login is not switched on for this server yet. Use your email and password for now.');
   };
 
+  const resend = async (address) => {
+    setBusy(true); setError('');
+    try { setNote((await api.post('/users/resend-verification', { email: address })).message); }
+    catch (err) { setError(err.message); }
+    finally { setBusy(false); }
+  };
+
   const submit = async (e) => {
     e.preventDefault();
-    setError('');
+    setError(''); setNote(''); setUnconfirmed(false);
     if (isRegistering && password !== confirmation) return setError('The passwords do not match.');
     if (!password) return setError('Enter your password.');
     setBusy(true);
@@ -65,7 +76,8 @@ export default function LoginPage() {
           go(u);
         }
       } else if (isRegistering) {
-        await api.post('/users/register', { full_name: fullName, email, phone, password });
+        const created = await api.post('/users/register', { full_name: fullName, email, phone, password });
+        if (created.verification_required) { setConfirmFor(created.email); setPassword(''); setConfirmation(''); return; }
         const result = await api.post('/users/login', { email, password });
         login(result.user, result.access_token);
         nav('/shop');
@@ -75,6 +87,7 @@ export default function LoginPage() {
         nav(result.user.role_id === ROLE.CUSTOMER ? '/shop' : '/admin');
       }
     } catch (err) {
+      setUnconfirmed(err.code === 'email_unverified');
       setError(err.message || 'Unable to sign in. Please try again.');
     } finally {
       setBusy(false);
@@ -85,12 +98,18 @@ export default function LoginPage() {
     <div className="login-page">
       <div className="login-hero">
         <LoginArt />
-        <Logo>Smart Moto-Hub</Logo>
+        <Logo />
         <h2>Your next ride starts here.</h2>
       </div>
 
       <div className="login-form-wrap">
-        <form className="login-form" onSubmit={submit}>
+        {confirmFor ? <div className="login-form" role="status">
+          <div><h1>Check your email</h1><p className="muted">We sent a confirmation link to <strong>{confirmFor}</strong>. Open it to activate your account, then log in. It can take a minute, and may land in spam.</p></div>
+          {note && <p className="form-note">{note}</p>}
+          {error && <p className="form-error" role="alert">{error}</p>}
+          <button type="button" className="btn btn-ghost btn-block" disabled={busy} onClick={() => resend(confirmFor)}>Send the link again</button>
+          <button type="button" className="btn btn-block" onClick={() => { setConfirmFor(''); setNote(''); setError(''); setIsRegistering(false); }}>Back to log in</button>
+        </div> : <form className="login-form" onSubmit={submit}>
           <div><h1>{isRegistering ? 'Create your account' : 'Log in'}</h1><p className="muted">{isRegistering ? 'Order parts, book services and collect points.' : 'One login for customers, staff, managers and the boss.'}</p></div>
           <button type="button" className="btn btn-ghost btn-block google-btn" disabled={busy} onClick={continueWithGoogle}><GoogleLogo />Continue with Google</button>
           <div className="divider">or use email</div>
@@ -105,6 +124,8 @@ export default function LoginPage() {
           </div>}
           {!isRegistering && <p className="login-forgot"><Link className="link-btn" to="/forgot-password">Forgot password?</Link></p>}
           {error && <p className="form-error" role="alert">{error}</p>}
+          {unconfirmed && <button type="button" className="link-btn" disabled={busy} onClick={() => resend(email)}>Send a new confirmation link</button>}
+          {note && <p className="form-note">{note}</p>}
           <button className="btn btn-block" type="submit" disabled={busy}>{busy ? 'Please wait…' : isRegistering ? 'Create account' : 'Log in'}</button>
           <p className="login-switch">
             {isRegistering ? 'Already registered? ' : 'New customer? '}
@@ -120,8 +141,7 @@ export default function LoginPage() {
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => go(users[3])}>Customer</button>
             </div>
           </>}
-        </form>
-        <small className="login-credit">Workshop II · Group 2 · Track 2: SME 4.0 &amp; Green Transition</small>
+        </form>}
       </div>
     </div>
   );

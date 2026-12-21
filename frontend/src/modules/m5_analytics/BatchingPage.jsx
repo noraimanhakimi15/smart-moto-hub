@@ -30,7 +30,7 @@ export default function BatchingPage() {
 
   return (
     <>
-      <PageHeader module="Module 5" title="Supplier Batching" subtitle="Combine re-orders per supplier: fewer trips, less fuel, less CO₂e" actions={<button className="btn" onClick={suggest}>Generate suggestions</button>} />
+      <PageHeader title="Supplier Batching" subtitle="Combine re-orders per supplier: fewer trips, less fuel, less CO₂e" actions={<button className="btn" onClick={suggest}>Generate suggestions</button>} />
       <Card title="Low-stock parts grouped by supplier" className="mb">
         <div className="grid grid-3">
           {!grouped.length && <p className="muted">No parts are low on stock.</p>}

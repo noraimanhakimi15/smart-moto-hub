@@ -1,18 +1,20 @@
 import { useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Card, Field, PageHeader, Table } from '../../../components/ui.jsx';
 import { useAuth } from '../../../context/auth.js';
 import { api } from '../../../api/client.js';
-import { ask } from '../../../components/dialog.js';
+import { ask, toast } from '../../../components/dialog.js';
 import { rm, when } from '../../../hooks/useApi.js';
 
 const EMPTY_ADDRESS = { label: 'Home', recipient_name: '', phone: '', address_line: '', city: '', state: 'Melaka', postcode: '', is_default: false };
 
 export default function AccountPage() {
   const [params, setParams] = useSearchParams();
-  const sections = { profile: 'Profile', security: 'Password', addresses: 'Addresses', points: 'Points', history: 'Purchase & service history' };
+  const sections = { profile: 'Profile', security: 'Password', addresses: 'Addresses', points: 'Points', history: 'Purchase & service history', close: 'Delete account' };
   const section = Object.hasOwn(sections, params.get('section')) ? params.get('section') : 'profile';
-  const { user, login } = useAuth();
+  const { user, login, logout } = useAuth();
+  const navigate = useNavigate();
+  const [closeEmail, setCloseEmail] = useState('');
   const [profile, setProfile] = useState({ full_name: user?.full_name ?? '', phone: user?.phone ?? '' });
   const [addresses, setAddresses] = useState([]);
   const [points, setPoints] = useState({ balance: null, transactions: [] });
@@ -62,10 +64,18 @@ export default function AccountPage() {
     try { if (address.id) await api.put(`/users/me/addresses/${address.id}`, address); else await api.post('/users/me/addresses', address); setAddress(null); await reload(); }
     catch (e) { setError(e.message); }
   };
+  const deleteAccount = async (event) => {
+    event.preventDefault(); setError('');
+    if (!await ask({ title: 'Delete your account for good?', message: 'You will be signed out and cannot log in again with this account. This cannot be undone.', confirm: 'Delete my account', danger: true })) return;
+    try {
+      await api.post('/users/me/delete', { confirm_email: closeEmail });
+      logout(); toast('Your account has been deleted.'); navigate('/shop');
+    } catch (e) { setError(e.message); }
+  };
   const removeAddress = async (row) => { if (!await ask({ title: `Remove ${row.label} address?`, confirm: 'Remove address', danger: true })) return; try { await api.del(`/users/me/addresses/${row.id}`); await reload(); } catch (e) { setError(e.message); } };
 
   return <>
-    <PageHeader actions={<Link className="btn" to="/shop/reports">Report a problem</Link>} module="Customer account" title="My account" subtitle="Manage your profile, delivery details, points and recent activity." />
+    <PageHeader actions={<Link className="btn" to="/shop/reports">Report a problem</Link>} title="My account" subtitle="Manage your profile, delivery details, points and recent activity." />
     {notice && <p className="account-notice">{notice}</p>}{error && <p className="account-error" role="alert">{error}</p>}
     <div className="account-workspace">
       <nav aria-label="Account settings" className="account-sections">
@@ -76,6 +86,12 @@ export default function AccountPage() {
       <div className="account-content">
       {section === 'profile' && <Card title="Account details"><form onSubmit={saveProfile} className="account-form"><Field label="Full name"><input required maxLength="100" value={profile.full_name} onChange={(e) => setProfile({ ...profile, full_name: e.target.value })} /></Field><Field label="Email"><input value={user?.email ?? ''} readOnly /></Field><Field label="Phone"><input value={profile.phone} onChange={(e) => setProfile({ ...profile, phone: e.target.value })} /></Field><button className="btn">Save details</button></form></Card>}
       {section === 'security' && <Card title="Change password"><form onSubmit={changePassword} className="account-form"><Field label="Current password"><input type="password" autoComplete="current-password" required value={password.current_password} onChange={(e) => setPassword({ ...password, current_password: e.target.value })} /></Field><Field label="New password"><input type="password" autoComplete="new-password" minLength="8" required value={password.new_password} onChange={(e) => setPassword({ ...password, new_password: e.target.value })} /></Field><small className="muted">Use at least 8 characters.</small><button className="btn">Update password</button></form></Card>}
+      {section === 'close' && <Card title="Delete account"><form onSubmit={deleteAccount} className="account-form">
+        <p>Deleting your account removes your name, email, phone number and saved addresses, and you will no longer be able to log in. Any X-One points you have left are lost.</p>
+        <p className="muted">The shop keeps the records of past purchases (amounts and items, without your details) because they are needed for its sales and tax records. Orders, bookings or returns that are still in progress must be finished first.</p>
+        <Field label={`Type your email (${user?.email}) to confirm`}><input type="email" required autoComplete="off" value={closeEmail} onChange={(e) => setCloseEmail(e.target.value)} /></Field>
+        <button className="btn btn-danger" disabled={closeEmail.trim().toLowerCase() !== (user?.email ?? '').toLowerCase()}>Delete my account</button>
+      </form></Card>}
       {section === 'points' && <Card title="X-One points" actions={<strong className="account-points">{points.balance === null ? 'Loading…' : `${points.balance} pts`}</strong>}><p className="muted">Earn 1 point per whole RM1 paid for items after discounts. Redeem purchase and trade-in points at checkout: 100 points = RM1.</p><Table empty="No points activity yet." columns={[{ key: 'created_at', label: 'Date', render: (r) => when(r.created_at) }, { key: 'reason', label: 'Activity' }, { key: 'points', label: 'Points', align: 'right' }]} rows={points.transactions ?? []} /></Card>}
       {section === 'addresses' && <Card title="Saved delivery addresses" actions={<button className="btn btn-sm" onClick={() => setAddress({ ...EMPTY_ADDRESS })}>+ Add address</button>}>
         <div className="saved-address-list">{addresses.length ? addresses.map((row) => <div className="saved-address" key={row.id}><div><strong>{row.label}{row.is_default ? ' · Default' : ''}</strong><div>{row.recipient_name} · {row.phone}</div><small>{row.address_line}, {row.city}, {row.state} {row.postcode}</small></div><div className="row-actions"><button className="link-btn" onClick={() => setAddress({ ...row })}>Edit</button><button className="link-btn danger" onClick={() => removeAddress(row)}>Remove</button></div></div>) : <p className="muted">Save an address for a quicker delivery checkout.</p>}</div>
