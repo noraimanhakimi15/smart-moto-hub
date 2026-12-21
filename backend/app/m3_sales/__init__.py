@@ -9,10 +9,14 @@ from flask_jwt_extended import get_jwt, jwt_required
 
 from ..extensions import db
 from ..reporting import sales_rows
+from ..photos import store_photo, photo_response
 from ..models import ReplacementInspection, EInvoice, LoyaltyTransaction, OrderItem, Product, ReturnRequest, SalesOrder, ServiceBooking, StockMovement, User
 from ..utils import current_user_id, notify_roles, notify_user, record_audit, role_required, to_dict
 
 bp = Blueprint("m3_sales", __name__, url_prefix="/api")
+
+
+bp.add_url_rule("/part-photos/<key>", view_func=photo_response)
 
 
 @bp.get("/sales/ping")
@@ -942,6 +946,11 @@ def inspect_replacement(booking_id):
                     raise ValueError
             except ValueError:
                 return jsonify(error="Use an HTTPS photo link without login details"), 400
+        if data.get("photo_data"):
+            try:
+                photo = store_photo(data["photo_data"])
+            except ValueError as exc:
+                return jsonify(error=str(exc)), 400
         product = Product(sku=f"USED-BK-{b.id}", name=title.strip(), image_url=photo or None,
                           description=f"Workshop inspection: {notes}",
                           category_id=db.session.get(Product, line.product_id).category_id, selling_price=price,

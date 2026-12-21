@@ -68,7 +68,7 @@ export function AdminLayout() {
       <div className="menu-shade" onClick={() => setOpenOn(null)} />
       <aside className="sidebar">
         <Logo>Smart Moto-Hub</Logo>
-        <nav>
+        <nav onClick={event => { if (event.target.closest('a')) setOpenOn(null); }}>
           {NAV.map((g) => {
             const items = g.items.filter((i) => i.roles.includes(user.role_id));
             if (!items.length) return null;

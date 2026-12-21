@@ -291,6 +291,9 @@ class TradeIn(db.Model):
     __tablename__ = "trade_ins"
     id = db.Column(mysql.INTEGER(unsigned=True), primary_key=True)
     product_desc = db.Column(db.String(255), nullable=False)
+    photo_url = db.Column(db.String(255))
+    listing_id = db.Column(mysql.INTEGER(unsigned=True))
+    public_notes = db.Column(db.String(500))
     material = db.Column(db.String(60), nullable=False)
     weight_kg = db.Column(db.Numeric(10, 2), nullable=False)
     customer_id = db.Column(mysql.INTEGER(unsigned=True), db.ForeignKey("users.id", ondelete="SET NULL"))

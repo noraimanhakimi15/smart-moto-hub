@@ -30,7 +30,7 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const callbackError = new URLSearchParams(window.location.hash.split('?')[1]).get('oauth_error');
-  const [error, setError] = useState(callbackError === 'account_exists' ? 'This email already has an account. Sign in with your password.' : callbackError ? 'Google sign-in failed. Try again.' : '');
+  const [error, setError] = useState(callbackError === 'account_exists' ? 'This email already has an account. Sign in with your password.' : callbackError === 'unavailable' ? 'Google is temporarily unavailable. Use email or try again later.' : callbackError ? 'Google sign-in was cancelled or could not finish. Try again or use email.' : '');
   const [googleAvailable, setGoogleAvailable] = useState(false);
   useEffect(() => {
     if (!USE_MOCK) api.get('/auth/providers').then(data => setGoogleAvailable(data.providers.some(p => p.id === 'google'))).catch(() => setGoogleAvailable(false));

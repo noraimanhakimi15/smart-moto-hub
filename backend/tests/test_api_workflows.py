@@ -741,6 +741,51 @@ class ApiWorkflowTests(unittest.TestCase):
         self.assertEqual(fit.status_code, 200, fit.get_json())
         self.assertEqual([product["id"] for product in fit.get_json()["products"]], [1])
 
+    def test_walkin_photo_publication_lifecycle(self):
+        import base64
+        from io import BytesIO
+        from PIL import Image
+        staff = self.headers(2, "staff")
+        image = BytesIO()
+        Image.new("RGB", (20, 20), "yellow").save(image, "JPEG")
+        data = "data:image/jpeg;base64," + base64.b64encode(image.getvalue()).decode()
+        part = dict(product_desc="Silver rim", item_condition="GOOD", status="ACCEPTED",
+                    resale_price=100, photo_data=data, inspection_notes="private", public_notes="Light wear")
+        created = self.client.post("/api/trade-ins", headers=staff, json=part)
+        self.assertEqual(created.status_code, 201, created.get_json())
+        result = created.get_json()
+        path = "/api/trade-ins/" + str(result["id"])
+        self.assertEqual(self.client.get(result["photo_url"]).status_code, 404)
+        publish = {"status":"LISTED", "category_id":1}
+        for _ in range(2):
+            saved = self.client.put(path, headers=staff, json=publish)
+            self.assertEqual(saved.status_code, 200, saved.get_json())
+        product = Product.query.filter_by(catalog_source="X-One second-hand").one()
+        self.assertEqual(product.stock_qty, 1)
+        self.assertNotIn("private", product.description)
+        self.assertIn("Light wear", product.description)
+        self.assertEqual(self.client.get(product.image_url).mimetype, "image/jpeg")
+        self.assertEqual(self.client.put(path, headers=staff, json={"status":"ACCEPTED"}).status_code, 200)
+        self.assertFalse(product.is_active)
+        self.assertEqual(self.client.get(product.image_url).status_code, 404)
+
+    def test_walkin_publishing_guards(self):
+        payload = dict(product_desc="Clutch lever", status="LISTED", category_id=1, item_condition="GOOD", resale_price=12)
+        for changes in [{"resale_price":0},{"item_condition":"UNUSABLE"},{"photo_data":"data:image/jpeg;base64,AAAA"}]:
+            self.assertEqual(self.client.post("/api/trade-ins", headers=self.headers(2,"staff"), json={**payload,**changes}).status_code,400)
+        self.assertEqual(TradeIn.query.count(), 0)
+        for uid, role in [(3, "customer"), (4,"boss")]:
+            self.assertEqual(self.client.post("/api/trade-ins", headers=self.headers(uid,role),json=payload).status_code,403)
+
+    def test_google_handles_provider_outage(self):
+        from app.m1_users import oauth
+        from requests.exceptions import ConnectionError
+        with patch.object(oauth, "create_client") as provider:
+            provider.return_value.authorize_redirect.side_effect = ConnectionError()
+            self.assertIn("oauth_error=unavailable", self.client.get("/api/auth/google").location)
+            provider.return_value.authorize_access_token.side_effect = ConnectionError()
+            self.assertIn("provider_failed", self.client.get("/api/auth/google/callback").location)
+
     def test_trade_in_batching_and_analytics_workflows(self):
         db.session.get(Product, 1).stock_qty = 2
         db.session.add(Product(

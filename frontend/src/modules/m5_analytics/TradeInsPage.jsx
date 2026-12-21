@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import PartPhoto from './PartPhoto.jsx';
 import ReplacementDesk from './ReplacementDesk.jsx';
 import { useState } from 'react';
 import { PageHeader, Badge, Modal, Field, Card, StatCard, BarList, Table } from '../../components/ui.jsx';
@@ -18,6 +19,7 @@ const EMPTY = { product_desc: '', material: 'Part', weight_kg: 0, customer_id: '
 
 export default function TradeInsPage() {
   const [rows, setRows] = useApi('/trade-ins');
+  const [categories] = useApi('/categories');
   const [users] = useApi('/users');
   const { user } = useAuth();
   const manager = user.role_id === ROLE.MANAGER;
@@ -30,13 +32,13 @@ export default function TradeInsPage() {
   const [editing, setEditing] = useState(null);
   const save = async () => {
     const rec = { ...editing, customer_id: editing.customer_id ? Number(editing.customer_id) : null, resale_price: editing.resale_price === '' ? null : editing.resale_price === null ? null : Number(editing.resale_price) };
-    if (busy || !rec.product_desc.trim()) return;
+    if (busy || rec.preparing || !rec.product_desc.trim()) return;
     setBusy(true);
     try {
     const saved = editing.id ? await api.put(`/trade-ins/${editing.id}`, rec) : await api.post('/trade-ins', rec);
     setRows(editing.id ? rows.map((row) => (row.id === saved.id ? saved : row)) : [...rows, saved]);
     setEditing(null);
-    toast('Inspection saved');
+    toast(saved.status === 'LISTED' ? 'Published in Second-hand' : 'Inspection saved');
     } catch { /* API errors appear in the shared alert. */ } finally { setBusy(false); }
   };
   const customer = row => row.customer ?? users.find(u => u.id === row.customer_id)?.full_name ?? 'Walk-in';
@@ -91,6 +93,7 @@ export default function TradeInsPage() {
               {row.status === 'RECYCLED' && <><dt>Weight</dt><dd>{row.weight_kg} kg</dd></>}
             </dl>
             {row.inspection_notes && <p className="inspection-note">{row.inspection_notes}</p>}
+            {row.status === 'LISTED' && row.listing_id && <Link to={`/shop?browse=used&product=${row.listing_id}`}>View second-hand listing →</Link>}
             <footer><button className="link-btn" onClick={() => setEditing({ ...row })}>Open inspection →</button>
               </footer>
           </article>)}
@@ -98,16 +101,24 @@ export default function TradeInsPage() {
         </section>;
       })}</div>}
       <Modal open={!!editing} title={editing?.id ? 'Edit trade-in' : 'Log trade-in'} onClose={() => setEditing(null)}
-        footer={<><button className="btn btn-ghost" onClick={() => setEditing(null)}>Cancel</button><button className="btn" disabled={busy || !editing?.product_desc?.trim()} onClick={save}>Save inspection</button></>}>
+        footer={<><button className="btn btn-ghost" onClick={() => setEditing(null)}>Cancel</button><button className="btn" disabled={busy || editing?.preparing || !editing?.product_desc?.trim()} onClick={save}>{editing?.status === 'LISTED' ? 'Save & publish' : 'Save inspection'}</button></>}>
         {editing && (
           <div className="form-grid">
             <div className="full"><Field label="Item description"><input value={editing.product_desc} onChange={(e) => setEditing({ ...editing, product_desc: e.target.value })} /></Field></div>
+            <PartPhoto item={editing} setItem={setEditing} />
             <Field label="Condition"><select value={editing.item_condition ?? 'UNKNOWN'} onChange={(e) => setEditing({ ...editing, item_condition: e.target.value })}>{['UNKNOWN', 'GOOD', 'FAIR', 'UNUSABLE'].map((m) => <option key={m}>{m}</option>)}</select></Field>
             <Field label="Assessment outcome"><select value={editing.status ?? 'ASSESSED'} onChange={(e) => setEditing({ ...editing, status: e.target.value })}>{['ASSESSED', 'ACCEPTED', 'LISTED', 'RECYCLED', 'REJECTED'].map((m) => <option key={m}>{m}</option>)}</select></Field>
+            {editing.status === 'LISTED' ? <>
+              <Field label="Marketplace category"><select value={editing.category_id ?? ''} onChange={e => setEditing({ ...editing, category_id: e.target.value })}>
+                <option value="">{editing.listing_id ? 'Keep current category' : 'Choose category'}</option>
+                {categories.map(category => <option key={category.id} value={category.id}>{category.name}</option>)}
+              </select></Field>
+              <Field label="Condition shown to shoppers"><textarea maxLength={500} value={editing.public_notes ?? ''} onChange={e => setEditing({ ...editing, public_notes: e.target.value })} /></Field>
+            </> : <small className="full">Accepted keeps the item in the workshop. Choose LISTED to publish a Good or Fair part in Second-hand.</small>}
             <Field label="Resale price (RM)"><input type="number" min="0" step="0.01" value={editing.resale_price ?? ''} onChange={(e) => setEditing({ ...editing, resale_price: e.target.value === '' ? null : Number(e.target.value) })} /></Field>
             <Field label="Material (for recycling records)"><input value={editing.material} onChange={(e) => setEditing({ ...editing, material: e.target.value })} /></Field>
             <Field label="Weight (kg, only for recycled items)"><input type="number" min="0" step="0.1" value={editing.weight_kg} onChange={(e) => setEditing({ ...editing, weight_kg: Number(e.target.value) })} /></Field>
-            <div className="full"><Field label="Inspection notes"><textarea maxLength="1000" value={editing.inspection_notes ?? ''} onChange={(e) => setEditing({ ...editing, inspection_notes: e.target.value })} /></Field></div>
+            <div className="full"><Field label="Private inspection notes"><textarea maxLength="1000" value={editing.inspection_notes ?? ''} onChange={(e) => setEditing({ ...editing, inspection_notes: e.target.value })} /></Field></div>
             <div className="full"><Field label="Customer (optional)"><select value={editing.customer_id ?? ''} onChange={(e) => setEditing({ ...editing, customer_id: e.target.value })}><option value="">Walk-in</option>{users.filter((u) => u.role_id === 3).map((u) => <option key={u.id} value={u.id}>{u.full_name}</option>)}</select></Field></div>
           </div>
         )}

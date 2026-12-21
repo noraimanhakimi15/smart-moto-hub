@@ -1,3 +1,4 @@
+import PartPhoto from './PartPhoto.jsx';
 import { Link } from 'react-router-dom';
 import { useState } from 'react';
 import { toast } from '../../components/dialog.js';
@@ -11,7 +12,7 @@ export default function ReplacementDesk({ staff = false }) {
   const [busy, setBusy] = useState(false);
   async function save(event) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || item.preparing) return;
     setBusy(true);
     try {
       const saved = await api.post(`/replacement-inspections/${item.booking_id}/decision`, {
@@ -42,13 +43,14 @@ export default function ReplacementDesk({ staff = false }) {
           <option value="UNUSABLE">Accept · unusable part</option><option value="REJECTED">Reject part</option></select></Field>
         {item.outcome === 'RESALE' && <>
           <Field label="Marketplace title"><input required maxLength={150} value={item.listing_name} onChange={e => setItem({ ...item, listing_name: e.target.value })} /></Field>
-          <Field label="Photo link (optional)"><input type="url" pattern="https://.+" maxLength={255} placeholder="https://…" value={item.image_url} onChange={e => setItem({ ...item, image_url: e.target.value })} /></Field>
+          <PartPhoto item={item} setItem={setItem} />
+          {!item.photo_data && <Field label="Photo link (optional)"><input type="url" pattern="https://.+" maxLength={255} placeholder="https://…" value={item.image_url} onChange={e => setItem({ ...item, image_url: e.target.value })} /></Field>}
           <small>Check the title and describe any wear or missing hardware. Only share public product photos without personal details.</small>
         </>}
         <Field label={item.outcome === 'RESALE' ? 'Condition description shown to shoppers' : 'Inspection notes'}><textarea required maxLength={1000} value={item.notes} onChange={e => setItem({ ...item, notes:e.target.value })} /></Field>
         {item.outcome === 'RESALE' && <Field label="Resale price (RM)"><input required type="number" min=".01" max="99999999.99" step=".01" value={item.price} onChange={e => setItem({ ...item, price:e.target.value })} /></Field>}
         {item.outcome !== 'REJECTED' && <Field label="Points to credit"><input required type="number" min="1" max="100000" value={item.points} onChange={e => setItem({ ...item, points:e.target.value })} /></Field>}
-        <button className="btn" disabled={busy}>Confirm final decision</button>
+        <button className="btn" disabled={busy || item.preparing}>Confirm final decision</button>
       </form>}
     </Modal>
   </Card>;

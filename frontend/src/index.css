@@ -525,3 +525,12 @@ tbody tr:hover { background: #fcfcfd; }
 }
 .resale-intro p { margin: .25rem 0 0; line-height: 1.5; }
 .shop-product-summary .used-stock { color: #126749; font-weight: 600; }
+
+.part-photo { display:flex; gap:14px; align-items:center; padding:12px; border:1px dashed #abb8c1; border-radius:12px; background:#f6f8fa; flex-wrap:wrap; }
+.part-photo div { min-width:0; flex:1 1 200px; display:grid; gap:6px; }
+.part-photo img { width:96px; height:96px; border-radius:8px; object-fit:contain; background:white; }
+.part-photo label { font-weight:700; }
+.part-photo input { display:block; margin-top:6px; max-width:100%; padding:4px; background:white; }
+.part-photo input::file-selector-button { padding:8px 12px; border-radius:6px; color:white; background:#253849; border:0; cursor:pointer; }
+.part-photo small { color:#475569; }
+.part-photo [role=alert] { color:#a11; }

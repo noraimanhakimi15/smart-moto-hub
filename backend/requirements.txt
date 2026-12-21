@@ -9,3 +9,4 @@ tzdata==2026.6
 
 Authlib
 requests
+Pillow==13.0.0

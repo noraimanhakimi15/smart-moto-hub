@@ -345,6 +345,7 @@ from .recovery import invalidate_customer_sessions, session_version  # registers
 from ..auth_providers import enabled_oauth_providers, oauth, oauth_callback_url
 from ..models import OAuthIdentity
 from authlib.integrations.base_client.errors import OAuthError
+from requests.exceptions import RequestException
 from flask import current_app, redirect
 from urllib.parse import urlencode
 from sqlalchemy.exc import IntegrityError
@@ -361,7 +362,10 @@ def oauth_start(provider):
     client = oauth.create_client("google") if provider == "google" else None
     if client is None:
         return jsonify(error="This sign-in provider is not configured."), 503
-    return client.authorize_redirect(oauth_callback_url(provider))
+    try:
+        return client.authorize_redirect(oauth_callback_url(provider))
+    except (OAuthError, RequestException):
+        return redirect(f"{current_app.config['FRONTEND_URL']}/#/login?oauth_error=unavailable")
 
 
 @bp.route("/auth/<provider>/callback", methods=["GET", "POST"])
@@ -381,7 +385,7 @@ def oauth_callback(provider):
             ).json()
         elif not profile:
             profile = client.userinfo()
-    except OAuthError:
+    except (OAuthError, RequestException):
         current_app.logger.info("OAuth sign-in failed for provider %s", provider)
         return redirect(failure_url)
 
@@ -436,7 +440,7 @@ def oauth_callback(provider):
             subject=str(subject),
         ))
 
-    if not user.is_active:
+    if not user.is_active or user.role.name != 'customer':
         db.session.rollback()
         return redirect(failure_url)
     try:

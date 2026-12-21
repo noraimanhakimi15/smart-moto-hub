@@ -151,3 +151,9 @@ npm run build
 - Branch from `develop`: `feature/m<number>-<task>`
 - Open a Pull Request into `develop` and get 1 review.
 - Never commit `.env` or API keys.
+
+## Second-hand listings and local sign-in
+
+Install the current backend requirements and apply database/migrations/017_trade_in_photos.sql after the earlier migrations. Staff can open Inspection desk, record or reopen a walk-in, then choose a part photo. Accepted keeps the item off the shop. To publish, choose GOOD or FAIR, LISTED, a category and a positive price. Save & publish links one listing to the inspection. For older listed records with no link, reopen and save with a category. Only put shopper-facing information in the item name, condition description and photo.
+
+For local Google sign-in, AUTH_BACKEND_URL must match the registered redirect origin. Append /api/auth/google/callback when registering the redirect in Google Cloud. If the local API uses a different port, run.py also listens for the callback on the configured loopback port. Resolve any port conflict before testing. Keep the client secret in the ignored backend environment file.

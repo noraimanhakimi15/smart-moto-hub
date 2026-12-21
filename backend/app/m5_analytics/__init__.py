@@ -6,6 +6,7 @@ from calendar import monthrange
 from flask import Blueprint, jsonify, request
 
 from ..extensions import db
+from .walk_ins import register_walk_ins
 from ..reporting import net_revenue, refund_totals
 from ..models import MonthlySalesTarget, BatchOrder, ChatLog, EmissionFactor, OrderItem, Product, SalesOrder, Supplier, TradeIn, ServiceBooking, ReturnRequest
 from ..utils import current_user_id, record_audit, register_crud, role_required, to_dict
@@ -18,7 +19,7 @@ def ping():
     return {"module": "m5_analytics", "status": "ok"}
 
 
-register_crud(bp, TradeIn, "/trade-ins", create_roles=("staff",), read_roles=("manager", "staff", "boss"), write_roles=("manager", "staff"), delete_roles=("manager",))
+register_walk_ins(bp)
 register_crud(bp, EmissionFactor, "/emission-factors", read_roles=("manager", "boss"), write_roles=("manager",), delete_roles=("manager",))
 
 
