@@ -1,3 +1,4 @@
+import ReportsPage from './modules/m1_users/ReportsPage.jsx';
 import { HashRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { AuthProvider } from './context/AuthContext.jsx';
@@ -108,6 +109,7 @@ export default function App() {
               <Route path="e-invoices/:id" element={<RequireRole roles={STAFF}><InvoiceViewPage /></RequireRole>} />
               <Route path="sales-report" element={<RequireRole roles={BUSINESS_VIEW}><SalesReportPage /></RequireRole>} />
               <Route path="consultation" element={<RequireRole roles={MANAGER}><ConsultAdminPage /></RequireRole>} />
+              <Route path="reports" element={<RequireRole roles={[ROLE.BOSS]}><ReportsPage boss /></RequireRole>} />
               <Route path="green" element={<RequireRole roles={BOSS_REPORTS}><GreenDashboardPage /></RequireRole>} />
               <Route path="batching" element={<RequireRole roles={MANAGER}><BatchingPage /></RequireRole>} />
               <Route path="trade-ins" element={<RequireRole roles={STAFF}><TradeInsPage /></RequireRole>} />
@@ -119,6 +121,7 @@ export default function App() {
               <Route path="orders" element={<RequireRole roles={[ROLE.CUSTOMER]}><MyOrdersPage /></RequireRole>} />
               <Route path="returns" element={<RequireRole roles={[ROLE.CUSTOMER]}><MyReturnsPage /></RequireRole>} />
               <Route path="bookings" element={<RequireRole roles={[ROLE.CUSTOMER]}><MyBookingsPage /></RequireRole>} />
+              <Route path="reports" element={<RequireRole roles={[ROLE.CUSTOMER]}><ReportsPage /></RequireRole>} />
               <Route path="account" element={<RequireRole roles={[ROLE.CUSTOMER]}><AccountPage /></RequireRole>} />
               <Route path="inbox" element={<RequireRole roles={[ROLE.CUSTOMER]}><InboxPage /></RequireRole>} />
               <Route path="book" element={<RequireRole roles={[ROLE.CUSTOMER]}><BookingPage /></RequireRole>} />

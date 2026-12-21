@@ -29,6 +29,8 @@ export default function LoginPage() {
   const [isRegistering, setIsRegistering] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
+  const offerLink = new URLSearchParams(window.location.hash.split('?')[1]).get('oauth_link') === 'google';
+  const [linkGoogle, setLinkGoogle] = useState(false);
   const callbackError = new URLSearchParams(window.location.hash.split('?')[1]).get('oauth_error');
   const [error, setError] = useState(callbackError === 'account_exists' ? 'This email already has an account. Sign in with your password.' : callbackError === 'unavailable' ? 'Google is temporarily unavailable. Use email or try again later.' : callbackError ? 'Google sign-in was cancelled or could not finish. Try again or use email.' : '');
   const [googleAvailable, setGoogleAvailable] = useState(false);
@@ -68,7 +70,7 @@ export default function LoginPage() {
         login(result.user, result.access_token);
         nav('/shop');
       } else {
-        const result = await api.post('/users/login', { email, password });
+        const result = await api.post('/users/login', { email, password, link_google: offerLink && linkGoogle });
         login(result.user, result.access_token);
         nav(result.user.role_id === ROLE.CUSTOMER ? '/shop' : '/admin');
       }
@@ -97,6 +99,10 @@ export default function LoginPage() {
           {isRegistering && <Field label="Phone (optional)"><input value={phone} onChange={(e) => setPhone(e.target.value)} /></Field>}
           <Field label="Password"><span className="password-box"><input type={showPassword ? 'text' : 'password'} required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" autoComplete={isRegistering ? 'new-password' : 'current-password'} /><button type="button" aria-pressed={showPassword} onClick={() => setShowPassword(!showPassword)}>{showPassword ? 'Hide' : 'Show'}</button></span></Field>
           {isRegistering && <Field label="Confirm password"><input type={showPassword ? 'text' : 'password'} required autoComplete="new-password" value={confirmation} onChange={e => setConfirmation(e.target.value)} /></Field>}
+          {offerLink && !isRegistering && <div role="status">
+            <p>Already registered. Enter the same email and your Smart Moto-Hub password within 5 minutes to link Google.</p>
+            <label><input type="checkbox" style={{ width: 'auto' }} checked={linkGoogle} onChange={e => setLinkGoogle(e.target.checked)} /> Link Google for future sign-ins</label>
+          </div>}
           {!isRegistering && <p className="login-forgot"><Link className="link-btn" to="/forgot-password">Forgot password?</Link></p>}
           {error && <p className="form-error" role="alert">{error}</p>}
           <button className="btn btn-block" type="submit" disabled={busy}>{busy ? 'Please wait…' : isRegistering ? 'Create account' : 'Log in'}</button>

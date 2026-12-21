@@ -721,6 +721,47 @@ class ApiWorkflowTests(unittest.TestCase):
         self.assertEqual(rows[0]["id"], first_id)
         self.assertGreaterEqual(len(self.client.get("/api/notifications", headers=customer_headers).get_json()), 3)
 
+    @patch("app.m1_users.reports.mail_client")
+    @patch("app.m1_users.reports.mail_settings", return_value=({"SMTP_FROM":"shop@test.local","SMTP_USERNAME":"shop","SMTP_PASSWORD":"stub"},465,"ssl","http://localhost:5173"))
+    def test_private_report_flow(self, settings, smtp):
+        url = "/api/reports"
+        customer, boss = self.headers(3,"customer"), self.headers(4,"boss")
+        data = dict(subject="Damaged box", details="Private issue")
+        for role, uid in [("staff",2), ("manager",1)]:
+            self.assertEqual(self.client.get(url, headers=self.headers(uid,role)).status_code,403)
+        self.assertEqual(self.client.post(url, headers=boss,json=data).status_code,403)
+        self.assertEqual(self.client.post(url, headers=customer,json={}).status_code,400)
+        result=self.client.post(url,headers=customer,json=data)
+        self.assertEqual(result.status_code,201)
+        sent = smtp.return_value.__enter__.return_value.send_message.call_args.args[0]
+        self.assertEqual(sent["To"],"customer@test.local")
+        self.assertIn("Thank you",sent.get_content())
+        self.assertNotIn("Private issue",sent.get_content())
+        self.assertEqual(Notification.query.filter_by(category="support").count(),2)
+        db.session.add(User(id=5,role_id=3,full_name="Other",email="other@test.local",password_hash="unused"))
+        db.session.commit()
+        self.assertEqual(self.client.get(url,headers=self.headers(5,"customer")).get_json(),[])
+        updates = url + "/" + str(result.get_json()["id"]) + "/updates"
+        self.assertEqual(self.client.post(updates,headers=customer,json={"status":"Resolved"}).status_code,403)
+        self.assertEqual(self.client.post(updates,headers=boss,json={"status":"In progress","message":"Checking now"}).status_code,201)
+        smtp.side_effect=OSError()
+        self.assertEqual(self.client.post(updates,headers=boss,json={"status":"Resolved"}).get_json()["email_state"],"Failed")
+        row=self.client.get(url,headers=customer).get_json()[0]
+        self.assertEqual(row["status"],"Resolved")
+        self.assertEqual(row["updates"][1]["message"],"Checking now")
+        self.assertEqual(Notification.query.filter_by(category="support",user_id=3).count(),3)
+
+    def test_customer_tutorial(self):
+        self.assertEqual(len(self.client.get("/api/chatbot/guide").get_json()), 12)
+        for question, phrase in [("how to sell second hand item", "Book inspection"),
+                                 ("macam mana nak jual barang", "staf"),
+                                 ("how do I order", "Place order"),
+                                 ("how to report a problem", "My reports")]:
+            body = self.client.post("/api/chatbot/ask", json={"message":question}).get_json()
+            self.assertIn(phrase, body["reply"])
+            self.assertTrue(body["action"]["path"].startswith("/shop"))
+            self.assertEqual(body["products"], [])
+
     def test_chatbot_finds_exact_catalogue_code(self):
         response = self.client.post("/api/chatbot/ask", json={"message": "Show me test-pad"})
         self.assertEqual(response.get_json()["provider"], "Catalogue")
@@ -776,6 +817,22 @@ class ApiWorkflowTests(unittest.TestCase):
         self.assertEqual(TradeIn.query.count(), 0)
         for uid, role in [(3, "customer"), (4,"boss")]:
             self.assertEqual(self.client.post("/api/trade-ins", headers=self.headers(uid,role),json=payload).status_code,403)
+
+    def test_google_link_needs_password_and_customer_consent(self):
+        from app.m1_users import oauth
+        path = "/api/auth/google/callback"
+        login = "/api/users/login"
+        data = dict(email="customer@test.local",password="CustomerPassword123!",link_google=True)
+        with patch.object(oauth, "create_client") as provider:
+            provider.return_value.authorize_access_token.return_value = {"userinfo":{
+                "sub":"customer-google","email":data["email"],"email_verified":True}}
+            self.assertEqual(self.client.post(login,json=data).status_code,400)
+            self.assertIn("oauth_link=google", self.client.get(path).location)
+            self.assertEqual(self.client.post(login,json=dict(data,password="wrong")).status_code,401)
+            self.assertEqual(self.client.post(login,json=dict(data,link_google=False)).status_code,200)
+            self.assertIn("oauth_link=google", self.client.get(path).location)
+            self.assertEqual(self.client.post(login,json=data).status_code,200)
+            self.assertIn("/#/auth/callback?",self.client.get(path).location)
 
     def test_google_handles_provider_outage(self):
         from app.m1_users import oauth

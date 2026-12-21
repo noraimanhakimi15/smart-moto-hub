@@ -1,3 +1,4 @@
+import ShopGuide from './ShopGuide.jsx';
 import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth, ROLE } from '../context/auth.js';
@@ -42,6 +43,7 @@ const NAV = [
       { to: '/admin/returns', icon: 'returns', label: 'Returns & refunds', roles: [ROLE.MANAGER, ROLE.STAFF] },
       { to: '/admin/bookings', icon: 'bookings', label: 'Service bookings', roles: [ROLE.MANAGER, ROLE.STAFF] },
     { to: '/admin/receipts', icon: 'receipt', label: 'Receipts', roles: [ROLE.MANAGER, ROLE.STAFF] },
+    { to: '/admin/reports', icon: 'inbox', label: 'Customer reports', roles: [ROLE.BOSS] },
     { to: '/admin/sales-report', icon: 'report', label: 'Sales Report', roles: [ROLE.MANAGER, ROLE.STAFF, ROLE.BOSS] },
   ] },
   { group: 'M4 · Parts Consultation', items: [{ to: '/admin/consultation', icon: 'chat', label: 'Consultation Admin', roles: [ROLE.MANAGER] }] },
@@ -133,6 +135,7 @@ export function StoreLayout() {
             : <NavLink to="/login">Log in</NavLink>}
         </nav>
       </header>
+      <ShopGuide key={user?.id || "guest"} user={user?.role_id === ROLE.CUSTOMER ? user : null} home={pathname === '/shop' && !search} />
       <main className="store-main"><Outlet /></main>
       <DialogHost />
       <ChatbotPage />

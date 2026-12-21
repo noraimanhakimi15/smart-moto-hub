@@ -6,7 +6,7 @@ import { useAuth } from '../../context/auth.js';
 import { rm, when } from '../../hooks/useApi.js';
 
 const price = p => Number(p.promo_price) > 0 ? Math.min(Number(p.promo_price), Number(p.selling_price)) : p.selling_price;
-const SUGGESTIONS = ['Which sprocket set fits a Y15ZR?', 'Do you have brake pads?', 'Recommend engine oil', 'What are your opening hours?'];
+const SUGGESTIONS = ['How do I order?', 'How to sell second hand items?', 'How do I book installation?', 'Which sprocket set fits a Y15ZR?', 'Do you have brake pads?', 'Recommend engine oil', 'What are your opening hours?'];
 
 export default function ChatbotPage() {
   const location = useLocation();
@@ -18,7 +18,7 @@ export default function ChatbotPage() {
   const [history, setHistory] = useState([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState('');
-  const [messages, setMessages] = useState([{ from: 'bot', text: 'Hi! Ask me about a motorcycle part, fitment, stock or shop information. You can ask in your own words.' }]);
+  const [messages, setMessages] = useState([{ from: 'bot', text: 'Hi! I can help you find parts, place an order, book service or trade in a part. Ask in English or BM.' }]);
   const end = useRef(null);
   useEffect(() => { end.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
   useEffect(() => {
@@ -49,7 +49,7 @@ export default function ChatbotPage() {
         content: message.text,
       }));
       const response = await askChatbot({ message: question, history: recentHistory });
-      setMessages((current) => [...current, { from: 'bot', text: response.reply, products: response.products ?? [], provider: response.provider }]);
+      setMessages((current) => [...current, { from: 'bot', text: response.reply, products: response.products ?? [], provider: response.provider, action: response.action }]);
     } catch (error) {
       setMessages((current) => [...current, { from: 'bot', text: error.message || 'I could not reach the parts assistant. Please try again.' }]);
     } finally { setBusy(false); }
@@ -70,6 +70,7 @@ export default function ChatbotPage() {
         <div className="chat-widget-messages">
           {messages.map((message, index) => <div key={index} className={`msg ${message.from}`}>{message.text}
             {message.products?.length > 0 && <div className="rec">{message.products.map((product) => <div key={product.id} className="rec-item"><div><strong>{product.name}</strong><small className="muted" style={{ display: 'block' }}>{rm(price(product))} · <Badge tone="green">{product.stock_qty} in stock</Badge></small></div><Link className="btn btn-sm" to={`/shop?${product.catalog_source === 'X-One second-hand' ? 'browse=used&' : ''}product=${product.id}`} onClick={() => setOpen(false)}>View part</Link></div>)}</div>}
+            {message.action && <div><Link className="btn btn-sm" to={!user && !['/shop','/shop?browse=used','/shop/cart'].includes(message.action.path) ? '/login' : message.action.path} onClick={() => setOpen(false)}>{!user && !['/shop','/shop?browse=used','/shop/cart'].includes(message.action.path) ? 'Log in' : message.action.label} →</Link></div>}
             {message.provider && <small className="chat-source">Source: {message.provider}</small>}
           </div>)}
           {busy && <div className="msg bot muted">Checking the shop details and writing a reply…</div>}

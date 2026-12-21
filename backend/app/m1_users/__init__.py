@@ -1,4 +1,6 @@
 import re
+import time
+from flask import session
 from datetime import datetime, timezone
 
 from flask import Blueprint, jsonify, request
@@ -72,6 +74,19 @@ def login():
         return jsonify(error="Invalid email or password"), 401
     if not user.is_active:
         return jsonify(error="This account is disabled"), 403
+    pending = session.pop("google_link", None)
+    if data.get("link_google") is True:
+        if (user.role.name != "customer" or not pending or pending["id"] != user.id
+                or pending["email"] != email or pending["expires"] < time.time()):
+            return jsonify(error="Choose Continue with Google again using this account’s email."), 400
+        db.session.add(OAuthIdentity(user_id=user.id, provider="google", subject=pending["sub"]))
+        try:
+            db.session.flush()
+        except IntegrityError:
+            db.session.rollback()
+            return jsonify(error="A Google login is already linked. Try signing in again."), 409
+        db.session.add(AuditLog(user_id=user.id, action="UPDATE", entity="auth",
+                                entity_id=user.id, detail="Customer linked Google sign-in"))
     token = create_access_token(
         identity=str(user.id), additional_claims={"role": user.role.name, "session_version": session_version(user.id) if user.role.name == "customer" else 0}
     )
@@ -359,11 +374,12 @@ def auth_providers():
 
 @bp.get("/auth/<provider>")
 def oauth_start(provider):
+    session.pop("google_link", None)
     client = oauth.create_client("google") if provider == "google" else None
     if client is None:
         return jsonify(error="This sign-in provider is not configured."), 503
     try:
-        return client.authorize_redirect(oauth_callback_url(provider))
+        return client.authorize_redirect(oauth_callback_url(provider), prompt="select_account")
     except (OAuthError, RequestException):
         return redirect(f"{current_app.config['FRONTEND_URL']}/#/login?oauth_error=unavailable")
 
@@ -408,6 +424,10 @@ def oauth_callback(provider):
     else:
         user = User.query.filter_by(email=email).first()
         if user is not None:
+            if (provider == "google" and user.is_active and user.role.name == "customer"
+                    and not OAuthIdentity.query.filter_by(provider="google", user_id=user.id).first()):
+                session["google_link"] = dict(id=user.id, email=email, sub=str(subject), expires=time.time()+300)
+                return redirect(f"{current_app.config['FRONTEND_URL']}/#/login?oauth_link=google")
             return redirect(
                 f"{current_app.config['FRONTEND_URL']}/#/login"
                 "?oauth_error=account_exists"
@@ -466,3 +486,5 @@ def oauth_callback(provider):
         "user": json.dumps(user.to_dict(), separators=(",", ":")),
     })
     return redirect(f"{current_app.config['FRONTEND_URL']}/#/auth/callback?{callback_query}")
+
+from . import reports  # register customer support routes

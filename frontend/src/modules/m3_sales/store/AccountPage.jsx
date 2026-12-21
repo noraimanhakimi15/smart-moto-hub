@@ -65,7 +65,7 @@ export default function AccountPage() {
   const removeAddress = async (row) => { if (!await ask({ title: `Remove ${row.label} address?`, confirm: 'Remove address', danger: true })) return; try { await api.del(`/users/me/addresses/${row.id}`); await reload(); } catch (e) { setError(e.message); } };
 
   return <>
-    <PageHeader module="Customer account" title="My account" subtitle="Manage your profile, delivery details, points and recent activity." />
+    <PageHeader actions={<Link className="btn" to="/shop/reports">Report a problem</Link>} module="Customer account" title="My account" subtitle="Manage your profile, delivery details, points and recent activity." />
     {notice && <p className="account-notice">{notice}</p>}{error && <p className="account-error" role="alert">{error}</p>}
     <div className="account-workspace">
       <nav aria-label="Account settings" className="account-sections">
